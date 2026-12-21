@@ -15,7 +15,7 @@ router = APIRouter(tags=["misc"])
 
 
 @router.get("/api/system/metrics")
-def system_overview(_user: User = Depends(get_current_user)) -> Dict[str, Any]:
+def system_overview(_admin: User = Depends(require_admin)) -> Dict[str, Any]:
     return system_metrics.overview()
 
 

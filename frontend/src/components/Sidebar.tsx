@@ -64,7 +64,7 @@ export function Sidebar({ user, page, open, onClose, onPage, onLogout }: Sidebar
     {
       title: '算力计算',
       items: [
-        { id: 'dashboard' as const, label: '系统概览', icon: Cpu },
+        { id: 'dashboard' as const, label: user.role === 'admin' ? '系统概览' : '我的概览', icon: Cpu },
         { id: 'instances' as const, label: '实例管理', icon: Layers3 },
         { id: 'openclaw' as const, label: '我的助手', icon: Bot },
       ],

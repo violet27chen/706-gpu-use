@@ -32,8 +32,8 @@ function buildExternalAssistantPrompt(params: {
   const adminBlock = isAdmin
     ? `
 ### 6. 管理员专属权限与运维接口（当前账号为管理员，可用）
-- **跨账号实例运维**：可查看、启停、重启、续期、编辑、执行命令、销毁全平台任意成员的实例，且不受个人实例数与 GPU 配额限制（仍须遵守宿主机物理资源防过载规范）。
-- **无停机免配额转移实例**：\`POST /api/instances/{id}/transfer\`（Body：\`{"target_user_id":2}\`）。误用管理员账号替成员建错实例时，直接调用此接口划转，容器不重启、任务不中断。
+- **跨账号实例运维**：可查看、启停、重启、续期、编辑、执行命令、销毁全平台任意成员的实例，且不受个人实例数与 GPU 配额限制。
+- **无停机免配额转移实例**：\`POST /api/instances/{id}/transfer\`（Body：\`{"target_user_id":2}\`）。误用管理员账号替成员建错实例时，直接调用此接口划转，实例不重启、任务不中断。
 - 成员列表与配额占用：\`GET /api/users\`
 - 创建成员：\`POST /api/users\`（Body：\`{"username","display_name","password","role":"user","max_instances":0,"max_gpus":4}\`）
 - 修改成员/配额/启用停用：\`PATCH /api/users/{id}\`
@@ -44,12 +44,12 @@ function buildExternalAssistantPrompt(params: {
 - 全部成员的助手实例：\`GET /api/openclaw/admin/instances\``
     : `
 ### 权限边界（当前账号为普通成员）
-- 可管理**自己名下**的算力实例、镜像、文件存储与个人资料，也可将自己名下实例转移给其他活跃成员（受目标成员配额限制）；查看平台 GPU 和他人实例为只读。
+- 可管理**自己名下及已加入共创**的算力实例、镜像、文件存储与个人资料，也可将自己名下实例转移给其他活跃成员（受目标成员配额限制）；查看其他未加入的实例为只读。
 - 无管理员权限，若调用管理接口返回 \`403\`，请直接如实说明权限不足，不要尝试绕过。`
 
   const firstCheckRule = isAdmin
-    ? '1. **先验证连通性（管理员总览）**：收到本提示词后，请立即调用 `GET /api/auth/me`、`GET /api/gpus`、`GET /api/system/metrics` 和 `GET /api/instances`，简明汇报当前 GPU 空闲情况、宿主机负载、全平台运行中/到期保留中实例及成员占用分布，然后等待我的下一步指令。'
-    : '1. **先验证连通性**：收到本提示词后，请立即调用 `GET /api/auth/me`、`GET /api/gpus` 和 `GET /api/system/metrics` 验证连通性，简明汇报当前账号配额、GPU 空闲情况与系统负载，然后等待我的下一步指令。'
+    ? '1. **先验证连通性（管理员总览）**：收到本提示词后，请立即调用 `GET /api/auth/me`、`GET /api/gpus` 和 `GET /api/instances`，简明汇报当前可申请的 GPU 型号库存、全平台运行中/到期保留中实例及成员占用分布，然后等待我的下一步指令。'
+    : '1. **先验证连通性**：收到本提示词后，请立即调用 `GET /api/auth/me`、`GET /api/gpus` 和 `GET /api/instances` 验证连通性，简明汇报当前账号配额、可申请的 GPU 型号库存以及我名下的实例状态，然后等待我的下一步指令。'
 
   const crossAccountRule = isAdmin
     ? '\n7. **跨账号操作必先核对归属人**：作为管理员，你可以操作他人名下的实例；但在对非自己名下的实例执行停止、重启、编辑、执行命令、转移或销毁前，必须先明确报出「实例名、当前归属人、状态与 GPU 占用」并征得我确认，避免误中断他人正在运行的训练任务。'
@@ -60,8 +60,8 @@ function buildExternalAssistantPrompt(params: {
 
 ## 进阶：通过 SSH 进入算力实例时的规范
 当你需要 SSH 登录由平台创建的 GPU 实例执行训练或调试任务时，必须遵守：
-1. 先调用 \`GET /api/instances\` 获取目标实例的独立内网 \`ip_address\`（或 \`ssh_host\`）、\`ssh_port\` 和 \`ssh_user\`；绝不要连接平台宿主机本身。
-2. 使用实例专用 SSH 密钥与独立 \`known_hosts\` 文件（显式传 \`-i <专用私钥> -o IdentitiesOnly=yes -o UserKnownHostsFile=<专用 known_hosts> -o StrictHostKeyChecking=accept-new\`），不要改动本机或宿主机的 \`~/.ssh/config\` 与全局 \`known_hosts\`。
+1. 先调用 \`GET /api/instances\` 获取目标实例的独立内网 \`ip_address\`（或 \`ssh_host\`）、\`ssh_port\` 和 \`ssh_user\`。
+2. 使用实例专用 SSH 密钥与独立 \`known_hosts\` 文件（显式传 \`-i <专用私钥> -o IdentitiesOnly=yes -o UserKnownHostsFile=<专用 known_hosts> -o StrictHostKeyChecking=accept-new\`），不要改动本机全局 \`~/.ssh/config\` 与全局 \`known_hosts\`。
 3. 所有代码、权重、checkpoint、日志统一保存在持久化目录 \`/data\` 下；公共数据集直接从只读目录 \`/datasets\` 读取，不要整份复制。
 4. 若实例分配了多张 GPU，训练/推理默认充分利用全部已分配 GPU（如 \`torchrun --nproc_per_node=N\` 或显式 \`device=0,1,...\`），启动后用 \`nvidia-smi\` 复核各卡显存与利用率。`
     : ''
@@ -84,18 +84,15 @@ POST / PATCH 请求请附加 \`-H "Content-Type: application/json"\` 并传入 J
 
 ## 平台能力清单
 
-### 1. GPU 与系统监控（任务前必查）
-- 查看 GPU 状态、每卡剩余可分配显存（\`free_gb\`/\`slices\`）、可选虚拟 GPU 规格（\`vgpu_profiles\`）、温度与占用人：\`GET /api/gpus\`
-- 查看宿主机 CPU 负载 / 可用内存 / 磁盘余量与系统预警：\`GET /api/system/metrics\`
-- 查看宿主机可用外设（摄像头 / 串口 / CAN）：\`GET /api/gpus/devices\`
+### 1. 可用 GPU 算力规格（创建实例前必查）
+- 查看当前可申请的 GPU 型号规格与剩余可分配张数（\`vgpu_profiles\`）：\`GET /api/gpus\`
 
-### 2. 算力实例管理、虚拟 GPU 切分、租期续期与容器内执行命令
-- 列出实例（含 \`can_manage\`、\`gpu_summary\`/\`gpu_allocations\`、独立 IP、SSH 信息、状态 \`running/stopped/expired/initializing/error\` 及 \`expires_at\` / \`retain_until\` / \`expires_in_seconds\` / \`retain_in_seconds\`）：\`GET /api/instances\`
+### 2. 算力实例管理、按型号选卡、租期续期与实例内执行命令
+- 列出实例（含 \`can_manage\`、\`gpu_summary\`、独立 IP、SSH 信息、状态 \`running/stopped/expired/initializing/error\` 及 \`expires_at\` / \`retain_until\` / \`expires_in_seconds\` / \`retain_in_seconds\`）：\`GET /api/instances\`
 - 创建实例：\`POST /api/instances\`
-  - **推荐：按虚拟 GPU 型号与数量申请（支持单卡显存切分）**：
+  - **按 GPU 型号与数量申请**：
     Body 示例：\`{"name":"train-1","image":"...","gpu_requests":[{"profile_id":"rtx3060-12g","count":1}],"duration_days":7,"cpu_limit":0,"memory_limit_gb":0,"shm_size_gb":0,"ssh_user":"root","ssh_password":"...","desktop_enabled":false,"note":""}\`
-    - 可用 \`profile_id\` 及剩余可分配张数从 \`GET /api/gpus\` 的 \`vgpu_profiles\` 读取（例如 4×24GB 宿主机提供 \`rtx3050-6g\`、\`rtx4060-8g\`、\`rtx3060-12g\`、\`rtx4060ti-16g\`、\`rtx4090d-24g\`），支持混选，后端自动装箱并严格校验不超过宿主机容量；单张物理卡可切分给多个实例，容器内 \`nvidia-smi\` 与 PyTorch 会按所选型号与显存上限生效。
-    - 如需手动指定物理卡号，仍可传 \`gpu_ids: [0]\` 与 \`gpu_shared: true\`。
+    - 可用 \`profile_id\` 及剩余可分配张数从 \`GET /api/gpus\` 的 \`vgpu_profiles\` 读取（如 \`rtx3050-6g\`、\`rtx4060-8g\`、\`rtx3060-12g\`、\`rtx4060ti-16g\`、\`rtx4090d-24g\`），支持混选，由平台自动调度；留空则创建纯 CPU 实例。
   - **使用时长**：\`duration_days\` 默认 \`7\` 天，支持手动设置 \`1 ~ 3650\` 天（最长 10 年）；实例到期后自动停机进入 \`expired\` 状态，容器内环境与 \`/data\` 目录保留 **14 天**，超过 14 天未复原将自动销毁容器并**连同 \`/data\` 目录一并删除**。
   - **Web 桌面**：Ubuntu 22.04 / 24.04、CentOS 7、Rocky Linux 9（CentOS 9 兼容）支持开启 \`desktop_enabled: true\`（自动切换预装 GNOME Web 桌面镜像）。
 - **续期与到期原地复原（无需重建实例）**：\`POST /api/instances/{id}/renew\`
@@ -138,12 +135,9 @@ POST / PATCH 请求请附加 \`-H "Content-Type: application/json"\` 并传入 J
 - 查看当前账号与配额：\`GET /api/auth/me\`
 - 修改个人资料：\`PATCH /api/auth/me\`${adminBlock}${sshBlock}
 
-## 任务前资源检查与防过载规范（必须遵守）
-每次**创建实例、启动/复原实例，或在实例内启动训练、推理、编译、数据预处理、大文件下载等重负载任务之前**，必须先调用 \`GET /api/gpus\` 和 \`GET /api/system/metrics\` 核查系统实时状态：
-1. **按需选卡与防显存 OOM**：检查 \`GET /api/gpus\` 返回的 \`vgpu_profiles\` 与每张物理卡 \`free_gb\`、实时利用率、温度；新建实例时按任务所需显存优先通过 \`gpu_requests\` 选择合适规格（如 6GB/8GB/12GB/16GB/24GB），避免小任务独占整卡；切分实例内存在硬显存上限，训练/推理时需按分配的虚拟显存控制 batch size / \`--gpu-memory-utilization\`，防止触发 OOM。
-2. **防止 CPU 过载与系统内存 OOM**：检查宿主机 \`cpu.percent\`、\`cpu.load\` 与 \`memory.available\`；根据实际余量合理设置实例的 \`cpu_limit\`、\`memory_limit_gb\`、\`shm_size_gb\`，以及脚本的 DataLoader \`num_workers\` / 编译并行数 \`-j\`，避免触发系统 OOM Killer（容器退出码 137）。
-3. **防止磁盘写满**：检查 \`disk.free\` 与 \`disk.percent\`；若剩余空间偏低，先提醒用户清理无用文件或避免下载超大权重，公共数据集一律直接读取只读目录 \`/datasets\`，不要重复拷贝。
-4. **预警拦截**：若 \`/api/system/metrics\` 存在 \`alerts\` 告警或当前资源明显吃紧，先向我汇报当前 GPU/CPU/内存/磁盘状态并给出换卡、降配或错峰建议，征得确认后再启动重任务。
+## 任务前资源检查与防 OOM 规范（必须遵守）
+1. **按需选卡与防显存 OOM**：新建实例前先调用 \`GET /api/gpus\` 查看 \`vgpu_profiles\` 中各型号剩余可分配张数，按任务所需显存通过 \`gpu_requests\` 选择合适规格（如 6GB/8GB/12GB/16GB/24GB）；在实例内运行训练/推理时按所分配显存合理控制 batch size 与 \`--gpu-memory-utilization\`，避免触发 CUDA OOM。
+2. **合理控制并发与磁盘空间**：根据实例配额合理设置 DataLoader \`num_workers\` 与编译并行数 \`-j\`；公共数据集一律直接读取只读目录 \`/datasets\`，不要重复拷贝到 \`/data\`。
 
 ## 安全与交互要求
 ${firstCheckRule}
@@ -157,7 +151,6 @@ ${firstCheckRule}
 const MCP_BASE_TOOL_NAMES = [
   'get_account',
   'get_gpus',
-  'get_system_metrics',
   'list_instances',
   'list_images',
   'create_instance',

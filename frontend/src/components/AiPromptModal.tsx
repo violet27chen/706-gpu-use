@@ -3,24 +3,22 @@ import { Check, Copy, Sparkles } from 'lucide-react'
 import type { Instance } from '../types'
 import { Modal, copyText } from './ui'
 
-function buildPrompt(instance: Instance, host: string, panelHost: string): string {
+function buildPrompt(instance: Instance, host: string): string {
   const user = instance.ssh_user || 'root'
   const port = instance.ssh_port || 22
   const keyName = (instance.name || 'instance').toLowerCase().replace(/[^a-z0-9_-]/g, '-')
   const sshDashP = port === 22 ? '' : ` -p ${port}`
   const gpuCount = instance.gpu_ids?.length ?? 0
-  const gpuMode = gpuCount > 0 ? (instance.gpu_shared ? '切分/共享' : '独占整卡') : '纯 CPU'
   const deviceIds = Array.from({ length: gpuCount }, (_, i) => i).join(',')
-  const vgpuDetail = instance.gpu_summary
-    ? `${instance.gpu_summary}（${gpuMode}，容器内编号为 ${deviceIds}，已启用显存上限与型号映射，实际以 nvidia-smi 为准）`
-    : ''
   const gpuSummary =
     gpuCount > 0
-      ? vgpuDetail || `${gpuCount} 张 GPU（${gpuMode}，容器内编号通常为 ${deviceIds}，实际以 nvidia-smi 为准）`
+      ? instance.gpu_summary
+        ? `${instance.gpu_summary}（卡号 ${deviceIds}，实际以 nvidia-smi 为准）`
+        : `${gpuCount} 张 GPU（卡号 ${deviceIds}，实际以 nvidia-smi 为准）`
       : '纯 CPU 实例'
   const vgpuLimitHint =
-    instance.gpu_allocations && instance.gpu_allocations.length > 0
-      ? `（注意：本实例已按虚拟 GPU 规格 ${instance.gpu_summary || ''} 限制每卡显存上限，请按对应显存容量合理设置 batch size 与显存占用，避免触发 CUDA OOM）`
+    instance.gpu_summary
+      ? `（规格：${instance.gpu_summary}，请按对应显存容量合理设置 batch size 与显存占用，避免触发 CUDA OOM）`
       : ''
   const multiGpuBlock =
     gpuCount > 1
@@ -47,21 +45,21 @@ function buildPrompt(instance: Instance, host: string, panelHost: string): strin
 【目标实例】
 - 实例名：${instance.name}
 - 用户名：${user}
-- IP 地址：${host}（实例在局域网中的独立 IP，不是平台宿主机）
+- IP 地址：${host}
 - SSH 端口：${port}
 - 连接地址：${user}@${host}:${port}
 - SSH 命令：ssh ${user}@${host}${sshDashP}
 - 分配算力：${gpuSummary}
 - 默认工作目录：/data（建议所有项目统一放在 /data 下）
-- 数据目录：/data（宿主机持久化挂载，实例重建/调整 GPU 后数据保留）
+- 数据目录：/data（持久化目录，实例重启或调整配置后数据保留）
 - 公共数据集：/datasets（只读共享目录，优先直接读取，勿重复拷贝）
 - 专用密钥文件名：706-${keyName}_ed25519（位于本机用户目录的 .ssh 下：Linux/macOS 为 ~/.ssh/706-${keyName}_ed25519，Windows 为 %USERPROFILE%\.ssh\706-${keyName}_ed25519）
-- 专用 known_hosts：706-${keyName}_known_hosts（与专用密钥同目录，避免与其他实例或宿主机的 known_hosts 冲突）
-- 隔离要求：这个实例是共享 GPU 宿主机（${panelHost}）上的 Docker 容器，但已分配独立内网 IP ${host}，SSH 端口固定 ${port}；它不是宿主机 ${panelHost} 本身，绝不能连接 ${panelHost}:22。也不要修改本机或宿主机的 ~/.ssh/authorized_keys、~/.ssh/known_hosts、~/.ssh/config、ssh-agent 或系统级 SSH 配置。本实例的密钥和 known_hosts 都使用独立文件，所有 ssh 调用都必须显式带 -i <专用私钥> -o IdentitiesOnly=yes -o UserKnownHostsFile=<专用 known_hosts> -o StrictHostKeyChecking=accept-new -p ${port}。
+- 专用 known_hosts：706-${keyName}_known_hosts（与专用密钥同目录，避免与其他服务器冲突）
+- 隔离要求：请严格只连接上述目标地址 ${host}:${port}，不要修改本机全局 ~/.ssh/config、~/.ssh/known_hosts 或 ssh-agent。本实例的密钥和 known_hosts 均使用独立文件，所有 ssh 调用都必须显式带 -i <专用私钥> -o IdentitiesOnly=yes -o UserKnownHostsFile=<专用 known_hosts> -o StrictHostKeyChecking=accept-new -p ${port}。
 
 【目录与持久化要求】
 1. 所有项目代码、训练脚本、checkpoint、权重、日志和重要配置统一放在 /data 下（例如 /data/projects/<项目名>）。
-2. 禁止将代码、训练产物或重要数据只保存在 /、/root 或 /tmp 等非持久化目录，以免后续调整 GPU 数量或重建容器时丢失。
+2. 禁止将代码、训练产物或重要数据只保存在 /、/root 或 /tmp 等非持久化目录，以免后续调整配置或重建实例时丢失。
 3. 公共数据集优先直接从 /datasets（只读）读取，不要整份复制到 /data 里占用磁盘空间。
 4. 如需确认当前挂载情况，先用 df -h 或 ls -la / /data /datasets 做只读检查。
 5. 训练 Loss 实时可视化：平台会自动识别 /data 下的 YOLO results.csv、HuggingFace trainer_state.json、通用 CSV/JSONL 以及 /data/loss.jsonl（每行 JSON：{"epoch": 1, "train_loss": 0.42, "val_loss": 0.39}）。编写自定义训练脚本时，默认将每个 epoch/step 的 train_loss 和 val_loss 追加写入 /data/loss.jsonl，方便用户在平台「实例管理 → Loss」实时查看曲线。
@@ -72,7 +70,7 @@ function buildPrompt(instance: Instance, host: string, panelHost: string): strin
 2. 状态驱动、允许跳步：每一步先检查现状，已满足就直接跳过并说明原因（例如“专用密钥已存在，复用”“免密已可用，跳过配置”），再继续后续步骤；不要因为固定顺序让我重复操作。
 3. 只在以下情况停下来问我：需要确认我的操作系统；需要我在本机或实例上执行命令；需要我在多个方案中选择；需要我确认后才开始操作实例。每次只问一个明确问题，后续步骤必须结合我上一步的回答和实际探测结果。
 4. 免密验证成功并得到我明确指令前，禁止修改实例内任何文件或配置、禁止执行实例内操作；不要向我索要明文密码，不要记录或回显密码；破坏性操作前先征得我确认。
-5. SSH 隔离：不要写或改 ~/.ssh/config，不要往 ssh-agent 里添加或删除宿主机已有密钥，不要改动本机或系统级的 authorized_keys / known_hosts；只使用本实例的专用密钥和专用 known_hosts 文件，并在每次 ssh 调用中显式指定。
+5. SSH 隔离：不要写或改 ~/.ssh/config，不要改动本机全局 authorized_keys / known_hosts 或 ssh-agent；只使用本实例的专用密钥和专用 known_hosts 文件，并在每次 ssh 调用中显式指定。
 6. 失败处理：任何一步失败都不要假装成功，也不要绕过免密改用密码登录；说明关键错误并询问我“重试、换方式还是停止”。
 
 【执行流程（尽量一次跑完，按实际状态可跳过已完成步骤）】
@@ -101,19 +99,19 @@ ssh -i <本机对应私钥路径> -o IdentitiesOnly=yes -o UserKnownHostsFile=<�
     type "$env:USERPROFILE\.ssh\706-${keyName}_ed25519.pub" | ssh -i "$env:USERPROFILE\.ssh\706-${keyName}_ed25519" -o IdentitiesOnly=yes -o UserKnownHostsFile="$env:USERPROFILE\.ssh\706-${keyName}_known_hosts" -o StrictHostKeyChecking=accept-new -p ${port} ${user}@${host} "mkdir -p ~/.ssh && chmod 700 ~/.ssh && cat >> ~/.ssh/authorized_keys && chmod 600 ~/.ssh/authorized_keys"
   · Windows CMD：
     type "%USERPROFILE%\.ssh\706-${keyName}_ed25519.pub" | ssh -i "%USERPROFILE%\.ssh\706-${keyName}_ed25519" -o IdentitiesOnly=yes -o UserKnownHostsFile="%USERPROFILE%\.ssh\706-${keyName}_known_hosts" -o StrictHostKeyChecking=accept-new -p ${port} ${user}@${host} "mkdir -p ~/.ssh && chmod 700 ~/.ssh && cat >> ~/.ssh/authorized_keys && chmod 600 ~/.ssh/authorized_keys"
-  说明：Windows 命令中双引号内的 mkdir/chmod/cat 是在远程 Linux 实例上执行的（本机只执行前面的 type/ssh），不是 Windows 本机命令；也不要把这些命令拿到宿主机上执行，公钥只能写入实例内 ${user} 的 ~/.ssh/authorized_keys（目录 700、文件 600），绝不能写入宿主机 ${panelHost} 的 authorized_keys。若我通过平台文件管理或已有会话手动写入公钥，给出公钥内容和上述权限要求。
+  说明：Windows 命令中双引号内的 mkdir/chmod/cat 是在远程 Linux 实例上执行的（本机只执行前面的 type/ssh），不是 Windows 本机命令；公钥写入目标实例内 ${user} 的 ~/.ssh/authorized_keys（目录 700、文件 600）。若我通过平台文件管理或已有会话手动写入公钥，给出公钥内容和上述权限要求。
   给出步骤后请我完成后回复“免密已完成”；若我回复失败或报错，询问具体输出并停在这一步帮我排查，不要继续。
 
 步骤 4 · 验证免密并等待我开始（依赖步骤 3 的结果）
 无论步骤 3 是跳过还是刚配置完成，都再用 BatchMode=yes 验证一次（不使用密码，所有隔离参数保持不变）：
 ssh -i <专用私钥> -o IdentitiesOnly=yes -o UserKnownHostsFile=<专用 known_hosts> -o BatchMode=yes -o StrictHostKeyChecking=accept-new -o ConnectTimeout=8 -p ${port} ${user}@${host} "echo 706-key-ok"
-- 若失败：把 stderr 关键信息告诉我，按已确认的操作系统给出针对性排查（公钥内容是否完整、authorized_keys 与目录权限、用户名/IP/端口、sshd 是否允许公钥登录），询问我“重试、换方式还是停止”。如果报 host key / known_hosts 冲突，只能检查和修改本实例的专用 known_hosts 文件中 [${host}]:${port}（或 ${host}）的记录，绝不能删除或改写宿主机 ${panelHost} 的 known_hosts 或其他实例的 known_hosts。
+- 若失败：把 stderr 关键信息告诉我，按已确认的操作系统给出针对性排查（公钥内容是否完整、authorized_keys 与目录权限、用户名/IP/端口、sshd 是否允许公钥登录），询问我“重试、换方式还是停止”。如果报 host key / known_hosts 冲突，仅检查和修改本实例专用 known_hosts 文件中 [${host}]:${port}（或 ${host}）的记录，不要改动本机全局 known_hosts。
 - 若成功：明确告诉我“免密登录已验证成功（${user}@${host}:${port}），连接已就绪。请告诉我需要执行的操作，或回复‘开始’。” 然后停下等待我的指令；只有我明确回复后才能登录实例执行操作。
 
 步骤 5 · 开始操作（仅在我明确确认后）
 每次只推进当前任务所需的一步，先用只读命令确认环境再修改；破坏性操作前先问我确认；返回关键结果和下一步问题。
 
-再次提醒：全程一站式推进，不要反复问“是否继续”；允许且鼓励跳过已完成步骤；所有本地命令必须严格匹配已确认的用户操作系统，Windows 绝对不要给 Linux/macOS 命令，无法确定系统时先询问；每条 ssh 命令都必须显式带 -p ${port} 和本实例专用的 -i / -o 隔离参数，绝不能影响宿主机 SSH 的密钥、known_hosts、config 或 authorized_keys。`
+再次提醒：全程一站式推进，不要反复问“是否继续”；允许且鼓励跳过已完成步骤；所有本地命令必须严格匹配已确认的用户操作系统，Windows 绝对不要给 Linux/macOS 命令，无法确定系统时先询问；每条 ssh 命令都必须显式带 -p ${port} 和本实例专用的 -i / -o 隔离参数，不要修改本机全局 SSH 配置与 known_hosts。`
 }
 
 function Info({ label, value }: { label: string; value: string }) {
@@ -129,8 +127,7 @@ function Info({ label, value }: { label: string; value: string }) {
 
 export function AiPromptModal({ instance, onClose }: { instance: Instance; onClose: () => void }) {
   const host = instance.ssh_host || window.location.hostname
-  const panelHost = window.location.hostname
-  const prompt = buildPrompt(instance, host, panelHost)
+  const prompt = buildPrompt(instance, host)
   const [copied, setCopied] = useState(false)
 
   useEffect(() => {

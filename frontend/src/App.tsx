@@ -145,11 +145,12 @@ export default function App() {
         })
         .catch(() => undefined)
     }
-    document.title = `${PAGE_TITLES[resolved]} · 706 工坊算力平台`
+    const pageTitle = resolved === 'dashboard' && !isAdminUser ? '我的概览' : PAGE_TITLES[resolved]
+    document.title = `${pageTitle} · 706 工坊算力平台`
   }, [ready, user, page, terminalInstance?.id])
 
   useEffect(() => {
-    if (!user) {
+    if (!user || user.role !== 'admin') {
       setAlerts([])
       return
     }
@@ -247,7 +248,7 @@ export default function App() {
             </button>
             <span className="hidden text-[13px] font-medium text-muted lg:inline">
               {{
-                dashboard: '算力计算 / 系统概览',
+                dashboard: isAdmin ? '算力计算 / 系统概览' : '算力计算 / 我的概览',
                 instances: '算力计算 / 实例管理',
                 openclaw: '算力计算 / 我的助手',
                 storage: '数据与镜像 / 文件管理',
@@ -311,7 +312,14 @@ export default function App() {
         </header>
         <div className="min-h-0 min-w-0 flex-1 overflow-y-auto px-4 py-5 sm:px-6 sm:py-6">
           <div className="mx-auto max-w-[1440px]">
-          {visiblePage === 'dashboard' && <DashboardPage admin={isAdmin} />}
+          {visiblePage === 'dashboard' && (
+            <DashboardPage
+              user={user}
+              admin={isAdmin}
+              onNavigateInstances={() => navigateTo('instances')}
+              onOpenTerminal={openTerminal}
+            />
+          )}
           {visiblePage === 'instances' && (
             <InstancesPage
               user={user}
