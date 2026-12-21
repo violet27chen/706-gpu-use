@@ -53,6 +53,7 @@ export function getImageCategory(img: Pick<ImageResource, 'source' | 'image_ref'
   }
   if (
     text.includes('ubuntu') ||
+    text.includes('dockurr/windows') ||
     text.includes('centos') ||
     text.includes('rockylinux') ||
     text.includes('rocky') ||

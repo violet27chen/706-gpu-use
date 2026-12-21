@@ -186,6 +186,7 @@ export interface Instance {
   name: string
   note: string
   image: string
+  runtime?: 'linux' | 'windows'
   icon_key?: string
   gpu_ids: number[]
   gpu_allocations?: GpuAllocation[]
@@ -305,6 +306,9 @@ export interface OperationLog {
 }
 
 export interface ImageResource {
+  runtime?: 'linux' | 'windows'
+  unavailable_reason?: string
+  software_emulation?: boolean
   id: number
   name: string
   label: string

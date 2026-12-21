@@ -7,7 +7,7 @@ import threading
 
 from fastapi import APIRouter, Query, WebSocket, WebSocketDisconnect
 
-from .. import docker_client
+from .. import config, docker_client
 from ..auth import decode_access_token
 from ..database import SessionLocal
 from ..models import Instance, InstanceCollaborator, User
@@ -58,6 +58,9 @@ async def ssh_websocket(
                 await websocket.close(code=4403, reason="无权连接该实例")
                 return
 
+        if config.is_windows_image(instance.image):
+            await websocket.close(code=4403, reason="请通过 Windows 桌面连接")
+            return
         container = docker_client.find_container(instance)
         if container is None or container.status != "running":
             await websocket.send_text("[706] 实例未运行，请先启动实例\r\n")

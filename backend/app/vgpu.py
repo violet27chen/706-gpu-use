@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import logging
 import shutil
+from tempfile import NamedTemporaryFile
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -235,8 +236,14 @@ def ensure_vgpu_lib_synced() -> str:
         return ""
     try:
         dst.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(src, dst)
-        dst.chmod(0o644)
+        with NamedTemporaryFile(dir=dst.parent, prefix=".lib706vgpu-", delete=False) as temporary:
+            pending = Path(temporary.name)
+        try:
+            shutil.copy2(src, pending)
+            pending.chmod(0o644)
+            pending.replace(dst)
+        finally:
+            pending.unlink(missing_ok=True)
         log.info("已同步 vGPU 拦截库到 %s", dst)
         return str(dst)
     except OSError as exc:

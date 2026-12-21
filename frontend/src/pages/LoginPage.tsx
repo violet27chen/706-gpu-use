@@ -100,20 +100,20 @@ export function LoginPage({ onLogin }: { onLogin: (user: User) => void }) {
 
   return (
     <div
-      className="flex min-h-dvh items-center justify-center bg-canvas p-4 sm:p-6"
+      className="flex h-dvh items-start justify-center overflow-y-auto bg-canvas p-4 sm:p-6"
       style={{
         backgroundImage:
           'radial-gradient(circle at 20% 20%, var(--accent-soft), transparent 45%), radial-gradient(circle at 80% 80%, var(--accent-soft), transparent 45%)',
       }}
     >
-      <div className="w-full max-w-[400px] overflow-hidden rounded-2xl border border-line bg-panel shadow-xl">
+      <div className="my-auto w-full max-w-[420px] shrink-0 overflow-hidden rounded-2xl border border-line bg-panel shadow-card">
         <div className="border-b border-line px-6 py-6 sm:px-8">
           <Brand large />
         </div>
 
         <form onSubmit={submit} className="px-6 py-6 sm:px-8 sm:py-7">
-          <div className="mb-5 flex items-baseline justify-between">
-            <span className="text-[16px] font-semibold text-fg">{mode === 'login' ? '账号登录' : '成员注册'}</span>
+          <div className="mb-5 flex flex-wrap items-baseline justify-between gap-2">
+            <h1 className="text-xl font-semibold text-fg">{mode === 'login' ? '账号登录' : '成员注册'}</h1>
             {mode === 'register' && (
               <span className="text-[11px] text-faint">
                 {authCfg.default_max_instances > 0
@@ -125,7 +125,7 @@ export function LoginPage({ onLogin }: { onLogin: (user: User) => void }) {
 
           <div className="space-y-4">
             <label className="block">
-              <span className="mb-1.5 block text-[12px] font-medium text-muted">用户名</span>
+              <span className="mb-1.5 block text-sm font-medium text-fg">用户名</span>
               <input
                 autoFocus
                 autoComplete="username"
@@ -140,7 +140,7 @@ export function LoginPage({ onLogin }: { onLogin: (user: User) => void }) {
             </label>
 
             <label className="block">
-              <span className="mb-1.5 block text-[11px] text-muted">密码</span>
+              <span className="mb-1.5 block text-sm font-medium text-fg">密码</span>
               <input
                 type="password"
                 autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
@@ -154,7 +154,7 @@ export function LoginPage({ onLogin }: { onLogin: (user: User) => void }) {
 
             {mode === 'register' && (
               <label className="block">
-                <span className="mb-1.5 block text-[11px] text-muted">确认密码</span>
+                <span className="mb-1.5 block text-sm font-medium text-fg">确认密码</span>
                 <input
                   type="password"
                   autoComplete="new-password"
@@ -169,7 +169,7 @@ export function LoginPage({ onLogin }: { onLogin: (user: User) => void }) {
 
             {mode === 'register' && authCfg.require_code && (
               <label className="block">
-                <span className="mb-1.5 block text-[11px] text-muted">工坊密码</span>
+                <span className="mb-1.5 block text-sm font-medium text-fg">工坊密码</span>
                 <input
                   value={registerCode}
                   onChange={(event) => setRegisterCode(event.target.value)}
@@ -199,7 +199,7 @@ export function LoginPage({ onLogin }: { onLogin: (user: User) => void }) {
                 event.preventDefault()
                 switchMode(mode === 'login' ? 'register' : 'login')
               }}
-              className="mt-4 block w-full text-center text-[11px] text-muted hover:text-accent"
+              className="mt-4 block w-full rounded py-1.5 text-center text-sm text-muted hover:text-accent"
             >
               {mode === 'login' ? '还没有账号？自助注册' : '已有账号？返回登录'}
             </a>

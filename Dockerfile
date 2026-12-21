@@ -21,7 +21,7 @@ RUN for f in /etc/apt/sources.list /etc/apt/sources.list.d/debian.sources /etc/a
     && apt-get install -y --no-install-recommends gcc libc6-dev \
     && rm -rf /var/lib/apt/lists/*
 COPY backend/vgpu/libvgpu.c /vgpu/libvgpu.c
-RUN gcc -shared -fPIC -O2 -Wall -o /vgpu/lib706vgpu.so /vgpu/libvgpu.c -ldl
+RUN gcc -shared -fPIC -O2 -Wall -o /vgpu/lib706vgpu.so /vgpu/libvgpu.c -Wl,--no-as-needed -l:libdl.so.2 -Wl,--as-needed
 
 FROM ${REGISTRY}/library/python:3.11-slim
 ENV PYTHONDONTWRITEBYTECODE=1 \

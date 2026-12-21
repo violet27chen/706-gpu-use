@@ -2,129 +2,102 @@
 @tailwind components;
 @tailwind utilities;
 
-/* 默认清爽云控制台浅色主题（参考 Arco Design / 火山引擎 / AutoDL） */
+:root,
+.shell-dark {
+  --bg: rgb(var(--bg-rgb));
+  --panel: rgb(var(--panel-rgb));
+  --raised: rgb(var(--raised-rgb));
+  --accent: rgb(var(--accent-rgb));
+  --accent-soft: rgb(var(--accent-rgb) / var(--accent-soft-alpha));
+  --warn: rgb(var(--warn-rgb));
+  --danger: rgb(var(--danger-rgb));
+  --ok: rgb(var(--ok-rgb));
+}
+
 :root {
-  --bg: #f4f6f9;
-  --panel: #ffffff;
-  --raised: #f7f8fa;
-  --line: #e5e8ef;
-  --line-strong: #c9cdd4;
-  --fg: #1d2129;
-  --muted: #4e5969;
-  --faint: #86909c;
-  --accent: #165dff;
-  --accent-hover: #0e42d2;
-  --accent-soft: rgba(22, 93, 255, 0.08);
-  --warn: #ff7d00;
-  --danger: #f53f3f;
-  --ok: #00b42a;
-  --off: #86909c;
-  --shadow-card: 0 1px 2px rgba(15, 23, 42, 0.04), 0 1px 3px rgba(15, 23, 42, 0.03);
+  --bg-rgb: 245 247 251;
+  --panel-rgb: 255 255 255;
+  --raised-rgb: 239 243 249;
+  --line: #dfe6ef;
+  --line-strong: #adbacc;
+  --fg: #192536;
+  --muted: #475870;
+  --faint: #66768b;
+  --accent-rgb: 32 80 194;
+  --accent-hover: #193fa0;
+  --accent-soft-alpha: 0.09;
+  --accent-ink: #fff;
+  --warn-rgb: 148 72 8;
+  --danger-rgb: 182 39 48;
+  --danger-ink: #fff;
+  --ok-rgb: 21 113 72;
+  --off: #66768b;
+  --shadow-card: 0 1px 2px rgb(25 37 54 / 0.05), 0 3px 9px rgb(25 37 54 / 0.025);
   color-scheme: light;
 }
 
-/* 自动模式跟随系统深色（干净深蓝灰，告别暗黑金） */
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme='light']) {
-    --bg: #0f1218;
-    --panel: #161b24;
-    --raised: #1e2430;
-    --line: #272f3f;
-    --line-strong: #394458;
-    --fg: #e8ecf4;
-    --muted: #98a2b3;
-    --faint: #667085;
-    --accent: #3c7eff;
-    --accent-hover: #5c94ff;
-    --accent-soft: rgba(60, 126, 255, 0.14);
-    --warn: #ff9a2e;
-    --danger: #f76560;
-    --ok: #23c343;
-    --off: #667085;
-    --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.25);
-    color-scheme: dark;
-  }
-}
-
-:root[data-theme='light'] {
-  --bg: #f4f6f9;
-  --panel: #ffffff;
-  --raised: #f7f8fa;
-  --line: #e5e8ef;
-  --line-strong: #c9cdd4;
-  --fg: #1d2129;
-  --muted: #4e5969;
-  --faint: #86909c;
-  --accent: #165dff;
-  --accent-hover: #0e42d2;
-  --accent-soft: rgba(22, 93, 255, 0.08);
-  --warn: #ff7d00;
-  --danger: #f53f3f;
-  --ok: #00b42a;
-  --off: #86909c;
-  --shadow-card: 0 1px 2px rgba(15, 23, 42, 0.04), 0 1px 3px rgba(15, 23, 42, 0.03);
-  color-scheme: light;
-}
-
-:root[data-theme='dark'] {
-  --bg: #0f1218;
-  --panel: #161b24;
-  --raised: #1e2430;
-  --line: #272f3f;
-  --line-strong: #394458;
-  --fg: #e8ecf4;
-  --muted: #98a2b3;
-  --faint: #667085;
-  --accent: #3c7eff;
-  --accent-hover: #5c94ff;
-  --accent-soft: rgba(60, 126, 255, 0.14);
-  --warn: #ff9a2e;
-  --danger: #f76560;
-  --ok: #23c343;
-  --off: #667085;
-  --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.25);
+:root[data-theme='dark'],
+.shell-dark {
+  --bg-rgb: 16 22 32;
+  --panel-rgb: 24 33 47;
+  --raised-rgb: 32 44 62;
+  --line: #304059;
+  --line-strong: #566c89;
+  --fg: #edf2f9;
+  --muted: #b7c4d6;
+  --faint: #92a4bd;
+  --accent-rgb: 144 177 255;
+  --accent-hover: #aec6ff;
+  --accent-soft-alpha: 0.15;
+  --accent-ink: #101a30;
+  --warn-rgb: 255 182 106;
+  --danger-rgb: 255 143 146;
+  --danger-ink: #35181d;
+  --ok-rgb: 112 221 165;
+  --off: #92a4bd;
+  --shadow-card: 0 1px 3px rgb(0 0 0 / 0.25);
   color-scheme: dark;
 }
 
-/* 单色黑色官方 Logo（如 Ollama）在深色主题下自动反色为纯白 */
-.logo-mono-invert {
-  filter: none;
-}
-
 @media (prefers-color-scheme: dark) {
+  :root:not([data-theme='light']) {
+    --bg-rgb: 16 22 32;
+    --panel-rgb: 24 33 47;
+    --raised-rgb: 32 44 62;
+    --line: #304059;
+    --line-strong: #566c89;
+    --fg: #edf2f9;
+    --muted: #b7c4d6;
+    --faint: #92a4bd;
+    --accent-rgb: 144 177 255;
+    --accent-hover: #aec6ff;
+    --accent-soft-alpha: 0.15;
+    --accent-ink: #101a30;
+    --warn-rgb: 255 182 106;
+    --danger-rgb: 255 143 146;
+    --danger-ink: #35181d;
+    --ok-rgb: 112 221 165;
+    --off: #92a4bd;
+    --shadow-card: 0 1px 3px rgb(0 0 0 / 0.25);
+    color-scheme: dark;
+  }
+
   :root:not([data-theme='light']) .logo-mono-invert {
     filter: invert(1);
   }
-}
-
-:root[data-theme='light'] .logo-mono-invert {
-  filter: none;
 }
 
 :root[data-theme='dark'] .logo-mono-invert {
   filter: invert(1);
 }
 
-/* Web SSH 终端固定暗色，不随全局主题切换 */
 .shell-dark {
-  --bg: #0d1117;
-  --panel: #161b22;
-  --raised: #1f2633;
+  --bg-rgb: 13 17 23;
+  --panel-rgb: 22 27 34;
+  --raised-rgb: 31 38 51;
   --line: #2b3444;
   --line-strong: #3f4b61;
-  --fg: #e6edf3;
-  --muted: #8b949e;
-  --faint: #6e7681;
-  --accent: #3c7eff;
-  --accent-hover: #5c94ff;
-  --accent-soft: rgba(60, 126, 255, 0.16);
-  --warn: #ff9a2e;
-  --danger: #f76560;
-  --ok: #23c343;
-  --off: #6e7681;
-  color-scheme: dark;
 }
-
 html,
 body,
 #root {
@@ -180,9 +153,25 @@ textarea:focus {
   box-shadow: 0 0 0 2px var(--accent-soft);
 }
 
-button:focus-visible {
-  outline: none;
-  box-shadow: 0 0 0 2px var(--accent-soft);
+:where(a, button, summary, pre[tabindex]):focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.request-progress {
+  animation: request-progress 1.1s ease-in-out infinite;
+}
+
+@keyframes request-progress {
+  from { transform: translateX(-100%); }
+  to { transform: translateX(300%); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .request-progress {
+    animation: none;
+    width: 100%;
+  }
 }
 
 input::placeholder,
@@ -206,7 +195,7 @@ textarea::placeholder {
 
 ::selection {
   background: var(--accent);
-  color: #ffffff;
+  color: var(--accent-ink);
 }
 
 .shell-dark input::selection {

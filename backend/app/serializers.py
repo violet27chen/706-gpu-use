@@ -50,9 +50,10 @@ def instance_out(
 ) -> Dict[str, Any]:
     ip = (instance.ip_address or "").strip()
     host = ip or config.PUBLIC_HOST
-    ssh_port = config.INSTANCE_SSH_PORT if ip else instance.ssh_port
+    windows = config.is_windows_image(instance.image)
+    ssh_port = 0 if windows else config.INSTANCE_SSH_PORT if ip else instance.ssh_port
     desktop_port = (
-        config.INSTANCE_DESKTOP_PORT if ip else (instance.desktop_port or 0)
+        config.WINDOWS_VM_WEB_PORT if windows else config.INSTANCE_DESKTOP_PORT if ip else (instance.desktop_port or 0)
     )
     user = instance.ssh_user or "root"
     now = datetime.utcnow()
@@ -76,6 +77,7 @@ def instance_out(
         "name": instance.name,
         "note": (instance.note or "") if show_private else "",
         "image": instance.image,
+        "runtime": "windows" if windows else "linux",
         "icon_key": config.infer_image_icon(instance.image),
         "gpu_ids": instance.gpu_ids or [],
         "gpu_allocations": instance.gpu_allocations if isinstance(instance.gpu_allocations, list) else [],
@@ -93,13 +95,13 @@ def instance_out(
         "desktop_enabled": bool(instance.desktop_enabled),
         "desktop_port": (desktop_port if instance.desktop_enabled else 0) if show_private else 0,
         "desktop_url": (
-            f"http://{host}:{desktop_port}/vnc.html?autoconnect=1&resize=scale"
+            f"http://{host}:{desktop_port}/" + ("" if windows else "vnc.html?autoconnect=1&resize=scale")
             if show_private and instance.desktop_enabled and desktop_port
             else ""
         ),
         "ssh_command": (
             (f"ssh {user}@{host}" if ssh_port == 22 else f"ssh {user}@{host} -p {ssh_port}")
-            if show_private
+            if show_private and not windows
             else ""
         ),
         "status": instance.status,
@@ -143,12 +145,16 @@ def image_out(
     progress_stage: str = "",
 ) -> Dict[str, Any]:
     size_bytes = local_size if local_size is not None else int(img.size_bytes or 0)
+    windows = config.is_windows_image(img.image_ref)
     return {
         "id": img.id,
         "name": img.name,
         "label": img.name,
         "image": img.image_ref,
         "image_ref": img.image_ref,
+        "runtime": "windows" if windows else "linux",
+        "unavailable_reason": config.windows_vm_unavailable_reason() if windows else "",
+        "software_emulation": windows and not config.windows_vm_has_kvm(),
         "icon_key": img.icon_key or config.infer_image_icon(img.image_ref),
         "description": img.description or "",
         "desktop_image": img.desktop_image or "",

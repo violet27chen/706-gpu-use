@@ -24,6 +24,11 @@
 #include <string.h>
 #include <unistd.h>
 
+#if defined(__linux__) && defined(__x86_64__) && defined(__GLIBC__)
+/* Keep the preload library usable with CentOS 7's libdl as well as modern glibc. */
+__asm__(".symver dlvsym,dlvsym@GLIBC_2.2.5");
+#endif
+
 #define MAX_VGPUS 16
 #define MODEL_NAME_MAX 96
 #define ALLOC_TABLE_SIZE 65536

@@ -27,6 +27,7 @@ LABEL_SSH_PORT = "workshop706.ssh_port"
 LABEL_DESKTOP_PORT = "workshop706.desktop_port"
 LABEL_DESKTOP_ENABLED = "workshop706.desktop_enabled"
 LABEL_IP = "workshop706.ip"
+LABEL_RUNTIME = "workshop706.runtime"
 
 _client: Optional[docker.DockerClient] = None
 _image_locks: Dict[str, threading.Lock] = {}
@@ -539,12 +540,11 @@ if [ -x /usr/sbin/sshd ]; then
     fi
     touch /etc/706-credentials 2>/dev/null || true
   fi
-  # 启用 706 vGPU 显存切分与型号改写（先用 /bin/true 验证 glibc 兼容，避免阻塞旧系统启动）
-  if [ -n "$VGPU_SPECS" ] && [ -f /usr/local/lib/lib706vgpu.so ]; then
+  # 必须确认预加载成功，避免按虚拟规格申请的实例直接使用整张物理卡。
+  if [ -n "$VGPU_SPECS" ]; then
     printf '%s\n' "$VGPU_SPECS" > /etc/706-vgpu.conf
     chmod 644 /etc/706-vgpu.conf 2>/dev/null || true
-    VGPU_ERR=$(LD_PRELOAD=/usr/local/lib/lib706vgpu.so /bin/true 2>&1)
-    if [ $? -eq 0 ]; then
+    if VGPU_ERR=$(LD_PRELOAD=/usr/local/lib/lib706vgpu.so /bin/true 2>&1) && [ -z "$VGPU_ERR" ]; then
       grep -qxF '/usr/local/lib/lib706vgpu.so' /etc/ld.so.preload 2>/dev/null || echo '/usr/local/lib/lib706vgpu.so' >> /etc/ld.so.preload
       mkdir -p /etc/profile.d
       printf 'export VGPU_SPECS="%s"\n' "$VGPU_SPECS" > /etc/profile.d/706-vgpu.sh
@@ -560,7 +560,10 @@ if [ -x /usr/sbin/sshd ]; then
       done
       log "vGPU interposer active: $VGPU_SPECS"
     else
-      log "vGPU interposer skipped (glibc incompatible): $VGPU_ERR"
+      log "vGPU interposer failed: $VGPU_ERR"
+      echo "error:vGPU 显存限额库无法加载，请联系管理员检查镜像兼容性" > "$STATUS"
+      [ "$NO_KEEPALIVE" = "1" ] && exit 1
+      exec tail -f /dev/null
     fi
   fi
   mkdir -p /run/sshd /var/run/sshd /etc/ssh/sshd_config.d
@@ -654,6 +657,10 @@ def _container_started_epoch(container) -> Optional[float]:
 
 def read_state(container) -> Tuple[str, int, int, str, int]:
     """一次读取状态与进度文件：返回 (status, status_mtime, progress, stage, progress_mtime)。"""
+    if (container.labels or {}).get(LABEL_RUNTIME) == "windows":
+        if probe_port(container, config.WINDOWS_VM_WEB_PORT):
+            return "ok", 0, 100, "Windows 控制台已就绪", 0
+        return "", 0, 15, "正在准备 Windows 控制台", 0
     cmd = (
         "{ stat -c '%Y' /var/log/706-init.status 2>/dev/null || echo 0; }; echo '|SEP|'; "
         "cat /var/log/706-init.status 2>/dev/null; echo; echo '|SEP|'; "
@@ -733,6 +740,8 @@ def desktop_ready(container) -> bool:
 
 def probe_ready(container, desktop_enabled: bool = False) -> bool:
     """探测已运行容器是否真正可连接：sshd 在监听；启用了桌面时 GNOME 与 noVNC 就绪。"""
+    if (container.labels or {}).get(LABEL_RUNTIME) == "windows":
+        return probe_port(container, config.WINDOWS_VM_WEB_PORT)
     if not probe_port(container, 22):
         return False
     if desktop_enabled and not desktop_ready(container):
@@ -807,7 +816,8 @@ def wait_init(
             except (DockerException, APIError, NotFound):
                 return False, "容器已不存在"
         time.sleep(1.0)
-    return False, f"容器初始化超时（{timeout} 秒内 sshd 未就绪，最后状态 {last_status or 'unknown'}）"
+    service = "Windows 控制台" if (container.labels or {}).get(LABEL_RUNTIME) == "windows" else "sshd"
+    return False, f"容器初始化超时（{timeout} 秒内 {service} 未就绪，最后状态 {last_status or 'unknown'}）"
 
 
 def has_credential_marker(container) -> bool:
@@ -1182,6 +1192,11 @@ def create_container(
 ) -> Container:
     if not ip_address:
         raise RuntimeError("实例缺少内网 IP，无法创建容器")
+    windows = config.is_windows_image(image)
+    if windows:
+        unavailable = config.windows_vm_unavailable_reason()
+        if unavailable:
+            raise RuntimeError(unavailable)
     ensure_lan_network()
     labels = {
         LABEL_MANAGED: "true",
@@ -1189,11 +1204,12 @@ def create_container(
         LABEL_OWNER: owner,
         "workshop706.name": name,
         LABEL_GPU_IDS: ",".join(str(g) for g in gpu_ids),
-        LABEL_SSH_PORT: str(config.INSTANCE_SSH_PORT),
+        LABEL_SSH_PORT: "" if windows else str(config.INSTANCE_SSH_PORT),
         LABEL_IP: ip_address,
         "workshop706.ssh_user": ssh_user,
-        LABEL_DESKTOP_PORT: str(config.INSTANCE_DESKTOP_PORT) if desktop_enabled else "",
+        LABEL_DESKTOP_PORT: str(config.WINDOWS_VM_WEB_PORT) if windows else str(config.INSTANCE_DESKTOP_PORT) if desktop_enabled else "",
         LABEL_DESKTOP_ENABLED: "true" if desktop_enabled else "false",
+        LABEL_RUNTIME: "windows" if windows else "linux",
         "workshop706.image": image,
     }
     environment = {
@@ -1204,7 +1220,7 @@ def create_container(
         "DESKTOP_PORT": str(config.INSTANCE_DESKTOP_PORT),
     }
     device_requests = None
-    volumes = _build_common_volumes(host_dir, mounts)
+    volumes = {host_dir: {"bind": "/storage", "mode": "rw"}} if windows else _build_common_volumes(host_dir, mounts)
     if gpu_ids:
         environment["NVIDIA_VISIBLE_DEVICES"] = ",".join(str(g) for g in gpu_ids)
         # 开放全部驱动能力（compute/utility/video/graphics/display），支持硬解与 MuJoCo/EGL/RViz
@@ -1218,7 +1234,9 @@ def create_container(
         ]
         specs_env = vgpu.build_vgpu_specs_env(gpu_allocations or [])
         host_lib = vgpu.host_vgpu_lib_path()
-        if specs_env and host_lib:
+        if specs_env:
+            if not host_lib:
+                raise RuntimeError("vGPU 显存限额库未就绪，请联系管理员")
             environment["VGPU_SPECS"] = specs_env
             volumes[host_lib] = {"bind": vgpu.VGPU_CONTAINER_LIB_PATH, "mode": "ro"}
 
@@ -1255,6 +1273,25 @@ def create_container(
     dev_specs = _normalize_devices(devices)
     if dev_specs:
         kwargs["devices"] = dev_specs
+
+    if windows:
+        use_kvm = config.windows_vm_has_kvm()
+        windows_devices = ["/dev/net/tun:/dev/net/tun:rwm"]
+        if use_kvm:
+            windows_devices.append("/dev/kvm:/dev/kvm:rwm")
+        kwargs.pop("entrypoint")
+        kwargs.update(
+            environment={
+                "VERSION": "11", "LANGUAGE": "Chinese", "USERNAME": ssh_user,
+                "PASSWORD": ssh_password, "PROTECT": "Y", "AUTOLOGIN": "N",
+                "KVM": "Y" if use_kvm else "N", "GPU": "N", "SAMBA": "N",
+                "CPU_CORES": "2", "RAM_SIZE": "4G", "DISK_SIZE": "64G", "DISK_FMT": "qcow2",
+            },
+            devices=windows_devices,
+            cap_add=["NET_ADMIN"],
+            nano_cpus=2_000_000_000,
+            mem_limit="6g",
+        )
 
     container_name_value = str(kwargs["name"])
     # Docker API 读超时不代表创建失败：daemon 可能已建好容器，只是响应回来得慢。
@@ -1509,19 +1546,21 @@ def stop_container(instance: Instance) -> None:
     container = find_container(instance)
     if container is None:
         raise RuntimeError("容器不存在，无法停止")
-    container.stop(timeout=15)
+    container.stop(timeout=120 if config.is_windows_image(instance.image) else 15)
 
 
 def restart_container(instance: Instance) -> None:
     container = find_container(instance)
     if container is None:
         raise RuntimeError("容器不存在，无法重启")
-    container.restart(timeout=15)
+    container.restart(timeout=120 if config.is_windows_image(instance.image) else 15)
 
 
 def remove_container(instance: Instance) -> None:
     container = find_container(instance)
     if container is not None:
+        if config.is_windows_image(instance.image) and container.status == "running":
+            container.stop(timeout=120)
         container.remove(force=True)
 
 

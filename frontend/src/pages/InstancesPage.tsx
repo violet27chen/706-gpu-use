@@ -463,7 +463,8 @@ export function InstancesPage({
     const running = instance.status === 'running'
     const expired = instance.status === 'expired'
     const initializing = instance.status === 'initializing'
-    const canCommit = instance.status === 'running' || instance.status === 'stopped' || expired
+    const windows = instance.runtime === 'windows'
+    const canCommit = !windows && (running || instance.status === 'stopped' || expired)
     const pendingCount = canAdminInstance(instance) ? (instance.pending_requests?.length ?? 0) : 0
     return [
       {
@@ -505,7 +506,7 @@ export function InstancesPage({
       {
         label: '终端',
         icon: <TerminalSquare size={13} />,
-        disabled: !running,
+        disabled: !running || windows,
         onClick: () => onOpenTerminal(instance),
       },
       {
@@ -517,7 +518,7 @@ export function InstancesPage({
       {
         label: '文件',
         icon: <FolderOpen size={13} />,
-        disabled: !running,
+        disabled: !running || windows,
         onClick: () => setFileInstance(instance),
       },
       {
@@ -534,7 +535,7 @@ export function InstancesPage({
       {
         label: '编辑',
         icon: <Pencil size={13} />,
-        disabled: initializing,
+        disabled: initializing || windows,
         onClick: () => setEditing(instance),
       },
       ...(canAdminInstance(instance)
@@ -550,6 +551,7 @@ export function InstancesPage({
       {
         label: '复制 SSH 命令',
         icon: <Copy size={13} />,
+        disabled: !instance.ssh_command,
         onClick: () => void copyText(instance.ssh_command),
       },
       ...(instance.is_collaborator && !canAdminInstance(instance)
@@ -627,7 +629,8 @@ export function InstancesPage({
     const running = instance.status === 'running'
     const expired = instance.status === 'expired'
     const initializing = instance.status === 'initializing'
-    const canCommit = instance.status === 'running' || instance.status === 'stopped' || expired
+    const windows = instance.runtime === 'windows'
+    const canCommit = !windows && (running || instance.status === 'stopped' || expired)
     return (
       <div className="flex flex-wrap items-center gap-1.5">
         <IconButton title="查看详情" onClick={() => setDetailInstance(instance)}>
@@ -666,10 +669,10 @@ export function InstancesPage({
         >
           <RotateCw size={12} />
         </IconButton>
-        <IconButton title="终端" disabled={!running} onClick={() => onOpenTerminal(instance)}>
+        <IconButton title="终端" disabled={!running || windows} onClick={() => onOpenTerminal(instance)}>
           <TerminalSquare size={12} />
         </IconButton>
-        <IconButton title="文件" disabled={!running} onClick={() => setFileInstance(instance)}>
+        <IconButton title="文件" disabled={!running || windows} onClick={() => setFileInstance(instance)}>
           <FolderOpen size={12} />
         </IconButton>
         <IconButton
@@ -696,7 +699,7 @@ export function InstancesPage({
             </span>
           )}
         </div>
-        <IconButton title="编辑" disabled={initializing} onClick={() => setEditing(instance)}>
+        <IconButton title="编辑" disabled={initializing || windows} onClick={() => setEditing(instance)}>
           <Pencil size={12} />
         </IconButton>
         {canAdminInstance(instance) && (
@@ -728,8 +731,24 @@ export function InstancesPage({
         title="实例管理"
         action={
           <div className="flex flex-wrap items-center gap-2">
+            {desktopInstances.length > 0 && (
+              <Button onClick={() => { setDesktopInitial(null); setDesktopOpen(true) }}>
+                <Monitor aria-hidden="true" size={14} />
+                桌面
+              </Button>
+            )}
+            <Button variant="primary" onClick={() => { setCreatePresetImage(null); setCreating(true) }}>
+              <Plus aria-hidden="true" size={14} />
+              新建实例
+            </Button>
+          </div>
+        }
+      />
+
+      {(otherAllInstances.length > 0 || (owners.length > 1 && scopeTab !== 'mine')) && (
+          <div className="mb-4 flex flex-wrap items-center gap-2.5">
             {otherAllInstances.length > 0 && (
-              <div className="inline-flex h-8 items-center rounded-lg border border-line bg-canvas p-0.5 text-[11px]">
+              <div role="group" aria-label="实例范围" className="flex flex-wrap items-center rounded-lg border border-line bg-panel p-1 text-xs sm:text-sm">
                 {(
                   [
                     ['all', `全部 (${instances.length})`],
@@ -740,10 +759,11 @@ export function InstancesPage({
                   <button
                     key={id}
                     type="button"
+                    aria-pressed={scopeTab === id}
                     onClick={() => selectScopeTab(id)}
-                    className={`h-full rounded-md px-2.5 transition-colors ${
+                    className={`min-h-8 rounded-md px-2.5 transition-colors ${
                       scopeTab === id
-                        ? 'bg-panel font-medium text-accent shadow-sm'
+                        ? 'bg-accent-soft font-medium text-accent'
                         : 'text-muted hover:text-fg'
                     }`}
                   >
@@ -757,7 +777,7 @@ export function InstancesPage({
                 value={ownerFilter}
                 onChange={(e) => setOwnerFilter(e.target.value)}
                 aria-label="按成员筛选"
-                className="h-8 rounded-lg border border-line bg-canvas px-2.5 text-[11px] text-fg focus:border-accent focus:outline-none"
+                className="h-10 max-w-full rounded-lg border border-line bg-panel px-2.5 text-sm text-fg"
               >
                 <option value="all">全部成员 ({instances.length})</option>
                 {owners.map(([username, label]) => (
@@ -767,30 +787,8 @@ export function InstancesPage({
                 ))}
               </select>
             )}
-            {desktopInstances.length > 0 && (
-              <Button
-                onClick={() => {
-                  setDesktopInitial(null)
-                  setDesktopOpen(true)
-                }}
-              >
-                <Monitor size={14} />
-                桌面
-              </Button>
-            )}
-            <Button
-              variant="primary"
-              onClick={() => {
-                setCreatePresetImage(null)
-                setCreating(true)
-              }}
-            >
-              <Plus size={14} />
-              新建实例
-            </Button>
           </div>
-        }
-      />
+      )}
 
       {notice && (
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-ok/60 bg-raised px-3.5 py-2 text-[11px] text-fg">

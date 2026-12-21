@@ -296,6 +296,8 @@ def commit_instance_to_image(
         )
         if collab is None:
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="无权打包该实例")
+    if config.is_windows_image(instance.image):
+        raise HTTPException(status_code=400, detail="Windows 系统盘独立保存，不能从运行容器打包为镜像")
     if instance.status in ("initializing", "error"):
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="实例当前状态不可打包")
     container = docker_client.find_container(instance)

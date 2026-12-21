@@ -1,6 +1,7 @@
 import ubuntuLogo from 'devicon/icons/ubuntu/ubuntu-original.svg'
 import centosLogo from 'devicon/icons/centos/centos-original.svg'
 import rockyLogo from 'devicon/icons/rockylinux/rockylinux-original.svg'
+import windowsLogo from 'devicon/icons/windows11/windows11-original.svg'
 import pytorchLogo from 'devicon/icons/pytorch/pytorch-original.svg'
 import tensorflowLogo from 'devicon/icons/tensorflow/tensorflow-original.svg'
 import dockerLogo from 'devicon/icons/docker/docker-original.svg'
@@ -17,6 +18,7 @@ export type ImageIconKey =
   | 'ubuntu'
   | 'centos'
   | 'rockylinux'
+  | 'windows'
   | 'pytorch'
   | 'tensorflow'
   | 'huggingface'
@@ -39,6 +41,7 @@ export const ICON_OPTIONS: LogoMeta[] = [
   { key: 'ubuntu', label: 'Ubuntu', src: ubuntuLogo },
   { key: 'centos', label: 'CentOS', src: centosLogo },
   { key: 'rockylinux', label: 'Rocky Linux', src: rockyLogo },
+  { key: 'windows', label: 'Windows', src: windowsLogo },
   { key: 'pytorch', label: 'PyTorch', src: pytorchLogo },
   { key: 'tensorflow', label: 'TensorFlow', src: tensorflowLogo },
   { key: 'huggingface', label: 'Hugging Face', src: huggingfaceLogo },
@@ -56,6 +59,7 @@ const LOGO_MAP: Record<string, LogoMeta> = Object.fromEntries(
 
 export function inferIconKey(imageRef?: string): ImageIconKey {
   const text = (imageRef || '').toLowerCase()
+  if (text.includes('dockurr/windows')) return 'windows'
   if (text.includes('yolo') || text.includes('ultralytics')) return 'yolo'
   if (text.includes('vllm')) return 'vllm'
   if (text.includes('ollama')) return 'ollama'

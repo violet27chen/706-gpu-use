@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from 'react'
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import { Check, Copy, X } from 'lucide-react'
 
 export async function copyText(text: string): Promise<boolean> {
@@ -37,8 +37,9 @@ export function CopyButton({ text, label = '复制' }: { text: string; label?: s
     <button
       type="button"
       title={label}
+      aria-label={done ? `${label}（已复制）` : label}
       onClick={async () => setDone(await copyText(text))}
-      className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md border border-line bg-panel text-muted hover:border-strong hover:text-fg"
+      className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-line bg-panel text-muted hover:border-strong hover:text-fg"
     >
       {done ? <Check size={12} className="text-ok" /> : <Copy size={12} />}
     </button>
@@ -64,9 +65,9 @@ export function Button({
 }) {
   const style =
     variant === 'primary'
-      ? 'border-transparent bg-accent text-white shadow-sm hover:bg-accent-hover font-medium'
+      ? 'border-transparent bg-accent text-accent-ink shadow-sm hover:bg-accent-hover'
       : variant === 'danger'
-        ? 'border-danger/40 bg-panel text-danger hover:border-danger hover:bg-danger hover:text-white'
+        ? 'border-danger/40 bg-panel text-danger hover:border-danger hover:bg-danger hover:text-danger-ink'
         : 'border-line bg-panel text-fg shadow-[0_1px_1px_rgba(15,23,42,0.03)] hover:border-strong hover:bg-raised'
   return (
     <button
@@ -74,7 +75,7 @@ export function Button({
       title={title}
       disabled={disabled}
       onClick={onClick}
-      className={`inline-flex h-8 items-center justify-center gap-1.5 rounded-lg border px-3.5 text-[12.5px] disabled:cursor-not-allowed disabled:opacity-45 ${style} ${className}`}
+      className={`inline-flex min-h-9 shrink-0 items-center justify-center gap-1.5 rounded-lg border px-3.5 py-1.5 text-sm font-medium disabled:cursor-not-allowed disabled:opacity-50 ${style} ${className}`}
     >
       {children}
     </button>
@@ -84,14 +85,14 @@ export function Button({
 export function Field({ label, children }: { label: string; children: ReactNode }) {
   return (
     <label className="block">
-      <span className="mb-1.5 block text-[12px] font-medium text-muted">{label}</span>
+      <span className="mb-1.5 block text-sm font-medium text-fg">{label}</span>
       {children}
     </label>
   )
 }
 
 export const inputClass =
-  'h-9 w-full rounded-lg border border-line bg-panel px-3 text-[13px] text-fg placeholder:text-faint hover:border-strong'
+  'h-10 w-full min-w-0 rounded-lg border border-line bg-panel px-3 text-base text-fg placeholder:text-faint hover:border-strong sm:text-sm'
 
 export const monoInputClass = `mono ${inputClass}`
 
@@ -131,23 +132,59 @@ export function Modal({
   children: ReactNode
   width?: string
 }) {
+  const titleId = useId()
+  const dialogRef = useRef<HTMLDivElement>(null)
+
+  useEffect(() => {
+    const dialog = dialogRef.current
+    const previous = document.activeElement
+    if (!dialog || dialog.contains(previous)) return
+    dialog.focus()
+    return () => {
+      if (previous instanceof HTMLElement && previous.isConnected) previous.focus({ preventScroll: true })
+    }
+  }, [])
+
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-slate-950/45 p-2 backdrop-blur-[2px] sm:p-4">
+    <div className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/45 sm:items-center sm:p-4">
       <div
-        className={`flex max-h-[calc(100dvh-1rem)] w-full ${width} flex-col overflow-hidden rounded-2xl border border-line bg-panel shadow-2xl sm:max-h-[calc(100dvh-2rem)]`}
+        ref={dialogRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+        tabIndex={-1}
+        onKeyDown={(event) => {
+          const dialog = event.currentTarget
+          if (event.target instanceof Element && event.target.closest('[role="dialog"]') !== dialog) return
+          if (event.key === 'Escape' && !event.defaultPrevented) {
+            event.stopPropagation()
+            onClose()
+          }
+          if (event.key !== 'Tab') return
+          const controls = Array.from(dialog.querySelectorAll<HTMLElement>(
+            'a[href], button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex="0"]',
+          )).filter((element) => element.tabIndex >= 0 && element.getClientRects().length > 0)
+          const edge = event.shiftKey ? controls[0] : controls[controls.length - 1]
+          if (event.target !== dialog && event.target !== edge) return
+          event.preventDefault()
+          const destination = event.shiftKey ? controls[controls.length - 1] : controls[0]
+          destination?.focus()
+        }}
+        className={`flex max-h-[calc(100dvh-0.5rem)] w-full ${width} flex-col overflow-hidden rounded-t-2xl border border-line bg-panel shadow-2xl outline-none sm:max-h-[calc(100dvh-2rem)] sm:rounded-2xl`}
       >
-        <div className="flex shrink-0 items-center justify-between gap-3 border-b border-line px-5 py-4">
-          <div className="min-w-0 truncate text-[15px] font-semibold text-fg">{title}</div>
+        <div className="flex shrink-0 items-center justify-between gap-3 border-b border-line px-4 py-3 sm:px-5">
+          <h2 id={titleId} className="min-w-0 break-words text-base font-semibold text-fg">{title}</h2>
           <button
             type="button"
             onClick={onClose}
-            className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-muted hover:bg-raised hover:text-fg"
+            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-muted hover:bg-raised hover:text-fg"
             title="关闭"
+            aria-label="关闭弹窗"
           >
-            <X size={15} />
+            <X aria-hidden="true" size={17} />
           </button>
         </div>
-        <div className="min-h-0 overflow-y-auto px-5 py-4">{children}</div>
+        <div className="min-h-0 overflow-y-auto overscroll-contain px-4 py-4 sm:px-5">{children}</div>
       </div>
     </div>
   )
@@ -166,7 +203,7 @@ export function StatusBadge({
     error: { label: '异常', cls: 'border-danger/25 bg-danger/10 text-danger', dot: 'bg-danger' },
   }[status]
   return (
-    <span className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-medium ${map.cls}`}>
+    <span className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border px-2.5 py-0.5 text-xs font-medium ${map.cls}`}>
       <span className={`h-1.5 w-1.5 rounded-full ${map.dot}`} />
       {map.label}
     </span>
@@ -176,7 +213,7 @@ export function StatusBadge({
 export function ErrorLine({ message }: { message: string }) {
   if (!message) return null
   return (
-    <div className="rounded-lg border border-danger/30 bg-danger/10 px-3.5 py-2.5 text-[12px] text-danger">
+    <div role="alert" className="break-words rounded-lg border border-danger/25 bg-danger/10 px-3.5 py-2.5 text-sm text-danger">
       {message}
     </div>
   )
@@ -184,7 +221,7 @@ export function ErrorLine({ message }: { message: string }) {
 
 export function EmptyState({ children }: { children: ReactNode }) {
   return (
-    <div className="rounded-xl border border-dashed border-strong bg-panel px-4 py-12 text-center text-[13px] text-faint">
+    <div className="rounded-xl border border-dashed border-line bg-panel px-4 py-9 text-center text-sm text-muted sm:py-12">
       {children}
     </div>
   )
@@ -192,8 +229,8 @@ export function EmptyState({ children }: { children: ReactNode }) {
 
 export function PageHeader({ title, action }: { title: string; action?: ReactNode }) {
   return (
-    <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
-      <h1 className="text-[20px] font-semibold tracking-tight text-fg">{title}</h1>
+    <div className="mb-5 flex flex-wrap items-center justify-between gap-x-4 gap-y-3 sm:mb-6">
+      <h1 className="min-w-0 break-words text-xl font-semibold leading-tight tracking-tight text-fg sm:text-2xl">{title}</h1>
       {action}
     </div>
   )

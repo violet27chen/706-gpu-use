@@ -348,7 +348,7 @@ def _provision_instance(instance_id: int) -> None:
             )
             if not ready:
                 raise RuntimeError(reason)
-            if instance.desktop_enabled:
+            if instance.desktop_enabled and not config.is_windows_image(instance.image):
                 docker_client.ensure_desktop_ui(container)
             db.expire_all()
             current = db.get(Instance, instance_id)
@@ -451,12 +451,11 @@ def _resume_instance(instance_id: int, action: str) -> None:
             )
             if not ready:
                 raise RuntimeError(reason)
-            if instance.desktop_enabled:
-                docker_client.ensure_desktop_ui(container)
-            # 容器停止期间编辑过的 SSH 用户名 / 密码在这里落到容器内
-            docker_client.apply_container_login(
-                container, instance.ssh_user or "root", instance.ssh_password
-            )
+            if not config.is_windows_image(instance.image):
+                if instance.desktop_enabled:
+                    docker_client.ensure_desktop_ui(container)
+                # 容器停止期间编辑过的 SSH 用户名 / 密码在这里落到容器内
+                docker_client.apply_container_login(container, instance.ssh_user or "root", instance.ssh_password)
             db.expire_all()
             current = db.get(Instance, instance_id)
             if current is None:
@@ -498,6 +497,8 @@ def resume_unhealthy() -> None:
             .all()
         )
         for instance in rows:
+            if config.is_windows_image(instance.image):
+                continue
             with _provisioning_lock:
                 if instance.id in _provisioning:
                     continue
@@ -727,12 +728,23 @@ def create_instance(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> Dict[str, Any]:
+    windows = config.is_windows_image(payload.image)
     raw_gpu_requests = [
         {"profile_id": item.profile_id, "count": item.count}
         for item in (payload.gpu_requests or [])
         if item.count > 0
     ]
     gpu_ids = sorted(set(payload.gpu_ids or []))
+    if windows:
+        unavailable = config.windows_vm_unavailable_reason()
+        if unavailable:
+            raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=unavailable)
+        if gpu_ids or raw_gpu_requests or payload.mounts or payload.devices:
+            raise HTTPException(status_code=400, detail="Windows 虚拟桌面使用独立系统盘，暂不支持 GPU、额外挂载和设备透传")
+        if len(payload.ssh_user) > 20:
+            raise HTTPException(status_code=400, detail="Windows 用户名不能超过 20 个字符")
+        if len(payload.ssh_password) < 8:
+            raise HTTPException(status_code=400, detail="Windows 登录密码至少需要 8 位")
     if not raw_gpu_requests and len(payload.gpu_ids or []) != len(gpu_ids):
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="GPU 编号不能重复")
 
@@ -826,16 +838,16 @@ def create_instance(
             gpu_ids=gpu_ids,
             gpu_allocations=gpu_allocations,
             gpu_shared=resolved_gpu_shared,
-            cpu_limit=int(payload.cpu_limit or 0),
-            memory_limit_gb=int(payload.memory_limit_gb or 0),
-            shm_size_gb=int(payload.shm_size_gb or 0),
+            cpu_limit=2 if windows else int(payload.cpu_limit or 0),
+            memory_limit_gb=4 if windows else int(payload.memory_limit_gb or 0),
+            shm_size_gb=0 if windows else int(payload.shm_size_gb or 0),
             devices=clean_devices,
             mounts=clean_mounts,
-            ssh_port=config.INSTANCE_SSH_PORT,
+            ssh_port=0 if windows else config.INSTANCE_SSH_PORT,
             ip_address=ip_address,
             ssh_user=ssh_user,
-            desktop_enabled=payload.desktop_enabled,
-            desktop_port=config.INSTANCE_DESKTOP_PORT if payload.desktop_enabled else 0,
+            desktop_enabled=windows or payload.desktop_enabled,
+            desktop_port=config.WINDOWS_VM_WEB_PORT if windows else config.INSTANCE_DESKTOP_PORT if payload.desktop_enabled else 0,
             ssh_password=ssh_password,
             status="initializing",
             error="",
@@ -879,6 +891,8 @@ def update_instance(
     db: Session = Depends(get_db),
 ) -> Dict[str, Any]:
     instance, owner = _get_owned(instance_id, current_user, db)
+    if config.is_windows_image(instance.image) or (payload.image and config.is_windows_image(payload.image)):
+        raise HTTPException(status_code=400, detail="Windows 虚拟桌面使用独立系统盘，请在桌面中修改设置或新建实例")
     if instance.status == "initializing":
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="实例正在初始化")
     with _provisioning_lock:
@@ -1579,6 +1593,8 @@ def exec_in_instance(
 ) -> Dict[str, Any]:
     """在运行中的实例容器内直接执行命令（严格校验实例归属与权限，无需 SSH/paramiko）。"""
     instance, _owner = _get_owned(instance_id, current_user, db)
+    if config.is_windows_image(instance.image):
+        raise HTTPException(status_code=400, detail="请通过 Windows 桌面运行命令")
     if instance.status != "running":
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,

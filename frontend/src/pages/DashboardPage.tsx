@@ -267,7 +267,8 @@ function MyInstanceRow({
   onOpenTerminal: (inst: Instance) => void
 }) {
   const status = STATUS_META[instance.status] ?? { label: instance.status, cls: 'bg-raised text-muted' }
-  const gpuLabel = instance.gpu_summary || (instance.gpu_ids?.length ? `${instance.gpu_ids.length}× GPU` : '纯 CPU')
+  const windows = instance.runtime === 'windows'
+  const gpuLabel = windows ? 'Windows 11' : instance.gpu_summary || (instance.gpu_ids?.length ? `${instance.gpu_ids.length}× GPU` : '纯 CPU')
   const host = instance.ssh_host || instance.ip_address || window.location.hostname
   const expired = instance.status === 'expired'
   const seconds = expired ? instance.retain_in_seconds : instance.expires_in_seconds
@@ -296,14 +297,14 @@ function MyInstanceRow({
 
         {instance.status === 'running' && (
           <div className="flex flex-wrap items-center gap-2">
-            <button
+            {!windows && <button
               type="button"
               onClick={() => onOpenTerminal(instance)}
               className="inline-flex min-h-9 items-center gap-1.5 rounded-lg bg-accent-soft px-3 text-xs font-medium text-accent hover:bg-raised"
             >
               <Terminal aria-hidden="true" size={14} />
               终端
-            </button>
+            </button>}
             {instance.desktop_enabled && instance.desktop_url && (
               <a
                 href={instance.desktop_url}
@@ -325,10 +326,12 @@ function MyInstanceRow({
           连接与配置
         </summary>
         <dl className="mt-1 grid gap-x-6 gap-y-2 rounded-lg bg-canvas px-3 py-2.5 text-xs sm:grid-cols-2">
-          <div className="min-w-0">
-            <dt className="text-muted">SSH</dt>
-            <dd className="mono mt-1 break-all text-fg">{instance.ssh_user || 'root'}@{host}:{instance.ssh_port}</dd>
-          </div>
+          {!windows && (
+            <div className="min-w-0">
+              <dt className="text-muted">SSH</dt>
+              <dd className="mono mt-1 break-all text-fg">{instance.ssh_user || 'root'}@{host}:{instance.ssh_port}</dd>
+            </div>
+          )}
           <div className="min-w-0">
             <dt className="text-muted">镜像</dt>
             <dd className="mono mt-1 break-all text-fg">{instance.image}</dd>
@@ -436,7 +439,7 @@ function PersonalOverview({
               <button
                 type="button"
                 onClick={onNavigateInstances}
-                className="mt-3 inline-flex min-h-9 items-center gap-1.5 rounded-lg bg-accent px-3.5 text-sm font-medium text-white hover:opacity-90"
+                className="mt-3 inline-flex min-h-9 items-center gap-1.5 rounded-lg bg-accent px-3.5 text-sm font-medium text-accent-ink hover:opacity-90"
               >
                 前往创建实例
                 <ArrowRight aria-hidden="true" size={14} />
@@ -560,7 +563,7 @@ export function DashboardPage({
               aria-pressed={view === 'host'}
               onClick={() => setView('host')}
               className={`rounded-md px-3 py-1.5 font-medium transition ${
-                view === 'host' ? 'bg-accent text-white' : 'text-muted hover:text-fg'
+                view === 'host' ? 'bg-accent text-accent-ink' : 'text-muted hover:text-fg'
               }`}
             >
               主机监控
@@ -570,7 +573,7 @@ export function DashboardPage({
               aria-pressed={view === 'mine'}
               onClick={() => setView('mine')}
               className={`rounded-md px-3 py-1.5 font-medium transition ${
-                view === 'mine' ? 'bg-accent text-white' : 'text-muted hover:text-fg'
+                view === 'mine' ? 'bg-accent text-accent-ink' : 'text-muted hover:text-fg'
               }`}
             >
               我的实例

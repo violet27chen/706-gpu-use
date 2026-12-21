@@ -1,3 +1,4 @@
+import { useEffect, useRef } from 'react'
 import { BookOpen, Bot, Box, Cpu, FolderOpen, KeyRound, Layers3, LogOut, ScrollText, Users, X } from 'lucide-react'
 import type { User } from '../types'
 import { Brand } from './Brand'
@@ -60,6 +61,11 @@ interface SidebarProps {
 }
 
 export function Sidebar({ user, page, open, onClose, onPage, onLogout }: SidebarProps) {
+  const closeButton = useRef<HTMLButtonElement>(null)
+  useEffect(() => {
+    if (open) closeButton.current?.focus()
+  }, [open])
+
   const groups = [
     {
       title: '算力计算',
@@ -107,8 +113,15 @@ export function Sidebar({ user, page, open, onClose, onPage, onLogout }: Sidebar
         />
       )}
       <aside
-        className={`fixed inset-y-0 left-0 z-50 flex h-full w-[240px] shrink-0 flex-col overflow-hidden border-r border-line bg-panel transition-transform duration-200 lg:static lg:z-auto lg:w-[228px] lg:translate-x-0 ${
-          open ? 'translate-x-0' : '-translate-x-full'
+        id="platform-navigation"
+        onKeyDown={(event) => {
+          if (open && event.key === 'Escape') {
+            event.stopPropagation()
+            onClose()
+          }
+        }}
+        className={`fixed inset-y-0 left-0 z-50 flex h-full w-[min(18rem,calc(100%-2rem))] shrink-0 flex-col overflow-hidden border-r border-line bg-panel transition-transform duration-200 motion-reduce:transition-none lg:visible lg:static lg:z-auto lg:w-[224px] lg:translate-x-0 ${
+          open ? 'visible translate-x-0' : 'invisible -translate-x-full'
         }`}
       >
         <div className="flex h-14 shrink-0 items-center justify-between gap-2 border-b border-line px-4">
@@ -117,16 +130,17 @@ export function Sidebar({ user, page, open, onClose, onPage, onLogout }: Sidebar
           </div>
           <button
             type="button"
-            title="关闭"
-            aria-label="关闭"
+            ref={closeButton}
+            title="收起导航"
+            aria-label="收起导航"
             onClick={onClose}
-            className="ml-2 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-muted hover:bg-raised hover:text-fg lg:hidden"
+            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-muted hover:bg-raised hover:text-fg lg:hidden"
           >
             <X size={15} />
           </button>
         </div>
 
-        <nav className="flex-1 space-y-5 overflow-y-auto px-3 py-4">
+        <nav aria-label="主导航" className="min-h-0 flex-1 space-y-5 overflow-y-auto overscroll-contain px-3 py-4">
           {groups.map((group) => (
             <div key={group.title}>
               <div className="mb-1.5 px-2.5 text-[11px] font-medium text-faint">{group.title}</div>
@@ -139,6 +153,7 @@ export function Sidebar({ user, page, open, onClose, onPage, onLogout }: Sidebar
                     <a
                       key={item.id}
                       href={href}
+                      aria-current={active ? 'page' : undefined}
                       onClick={(event) => {
                         if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) {
                           return
@@ -146,16 +161,13 @@ export function Sidebar({ user, page, open, onClose, onPage, onLogout }: Sidebar
                         event.preventDefault()
                         onPage(item.id)
                       }}
-                      className={`relative flex h-9 w-full items-center gap-2.5 rounded-lg px-2.5 text-left text-[13px] ${
+                      className={`flex min-h-10 w-full items-center gap-2.5 rounded-lg px-2.5 text-left text-sm ${
                         active
                           ? 'bg-accent-soft font-medium text-accent'
                           : 'text-muted hover:bg-raised hover:text-fg'
                       }`}
                     >
-                      {active && (
-                        <span className="absolute left-0 top-1.5 bottom-1.5 w-[3px] rounded-r-full bg-accent" />
-                      )}
-                      <Icon size={16} strokeWidth={active ? 2 : 1.75} />
+                      <Icon aria-hidden="true" size={17} strokeWidth={active ? 2 : 1.75} />
                       <span>{item.label}</span>
                     </a>
                   )
@@ -182,7 +194,8 @@ export function Sidebar({ user, page, open, onClose, onPage, onLogout }: Sidebar
               type="button"
               onClick={onLogout}
               title="退出登录"
-              className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-muted hover:bg-panel hover:text-danger"
+              aria-label="退出登录"
+              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-muted hover:bg-panel hover:text-danger"
             >
               <LogOut size={14} />
             </button>

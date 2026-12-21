@@ -84,6 +84,7 @@ function ImagePicker({
       <button
         key={item.id}
         type="button"
+        aria-pressed={active}
         onClick={() => onChange(item.image)}
         className={`flex items-center gap-2.5 rounded-lg border px-2.5 py-2 text-left transition-colors ${
           active
@@ -108,6 +109,7 @@ function ImagePicker({
           </div>
           <div className="mono truncate text-[9px] text-faint">
             {item.local_exists ? '已缓存' : '首次拉取'}
+            {item.runtime === 'windows' ? ' · Windows 桌面' : ''}
             {item.desktop_image ? ' · 可选桌面' : ''}
             {item.owner ? ` · ${item.owner_display_name || item.owner}` : ''}
           </div>
@@ -122,6 +124,7 @@ function ImagePicker({
         <div className="relative min-w-0 flex-1">
           <Search size={12} className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-faint" />
           <input
+            aria-label="搜索镜像"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder="搜索镜像名称、框架或版本…"
@@ -403,6 +406,7 @@ export function CreateInstanceModal({
   }
 
   const selectedPreset = images.find((item) => item.image === image)
+  const windows = selectedPreset?.runtime === 'windows'
   const canUseDesktop = Boolean(selectedPreset?.desktop_image) || /ubuntu/i.test(image)
   const resolvedImage =
     desktopEnabled && canUseDesktop && selectedPreset?.desktop_image
@@ -413,6 +417,10 @@ export function CreateInstanceModal({
     if (!canUseDesktop) setDesktopEnabled(false)
   }, [canUseDesktop])
 
+  useEffect(() => {
+    if (windows) setSshUser((current) => current === 'root' ? 'workshop' : current)
+  }, [windows])
+
   async function submit(event: FormEvent) {
     event.preventDefault()
     setError('')
@@ -421,17 +429,21 @@ export function CreateInstanceModal({
       setError('请选择镜像')
       return
     }
-    if (!sshUser.trim()) {
-      setError('请填写 SSH 用户名')
+    if (selectedPreset?.unavailable_reason) {
+      setError(selectedPreset.unavailable_reason)
       return
     }
-    if (!sshPassword) {
-      setError('请填写 SSH 密码')
+    if (!sshUser.trim()) {
+      setError(windows ? '请填写 Windows 用户名' : '请填写 SSH 用户名')
+      return
+    }
+    if (!sshPassword || (windows && sshPassword.length < 8)) {
+      setError(windows ? 'Windows 密码至少需要 8 位' : '请填写 SSH 密码')
       return
     }
     setBusy(true)
     try {
-      const gpuRequests = Object.entries(vgpuCounts)
+      const gpuRequests = Object.entries(windows ? {} : vgpuCounts)
         .filter(([, count]) => count > 0)
         .map(([profile_id, count]) => ({ profile_id, count }))
       const created = await api.createInstance({
@@ -441,14 +453,14 @@ export function CreateInstanceModal({
         gpu_ids: [],
         gpu_requests: gpuRequests,
         gpu_shared: gpuRequests.length > 0,
-        cpu_limit: cpuLimit,
-        memory_limit_gb: memoryLimitGb,
-        shm_size_gb: shmSizeGb,
-        devices: selectedDevices,
-        mounts: mounts.filter((m) => m.target.trim().startsWith('/')),
+        cpu_limit: windows ? 2 : cpuLimit,
+        memory_limit_gb: windows ? 4 : memoryLimitGb,
+        shm_size_gb: windows ? 0 : shmSizeGb,
+        devices: windows ? [] : selectedDevices,
+        mounts: windows ? [] : mounts.filter((m) => m.target.trim().startsWith('/')),
         ssh_user: sshUser.trim(),
         ssh_password: sshPassword,
-        desktop_enabled: desktopEnabled && canUseDesktop,
+        desktop_enabled: windows || (desktopEnabled && canUseDesktop),
         duration_days: durationDays,
       })
       onCreated(created)
@@ -482,11 +494,17 @@ export function CreateInstanceModal({
           <ImagePicker images={images} value={image} onChange={setImage} />
         </Field>
 
-        <Field
+        {windows ? (
+          <div className="rounded-lg border border-line bg-canvas px-3.5 py-3 text-sm leading-relaxed text-muted">
+            {selectedPreset.unavailable_reason || (
+              <><span className="font-medium text-fg">2 核 · 4 GB 内存 · 64 GB 系统盘</span><p className="mt-1">使用浏览器连接桌面。{selectedPreset.software_emulation ? '当前使用软件模拟，首次安装和启动较慢。' : '首次启动会安装 Windows。'}</p></>
+            )}
+          </div>
+        ) : <Field
           label={`GPU 型号与数量${selectedVgpuTotalCount ? ` · 已选 ${selectedVgpuTotalCount} 张（${selectedVgpuTotalGb} GB）` : ' · 纯 CPU'}`}
         >
           <VgpuModelPicker gpus={gpus} counts={vgpuCounts} onChange={setVgpuCounts} />
-        </Field>
+        </Field>}
 
         <Field label="使用时长">
           <div className="space-y-2">
@@ -524,7 +542,7 @@ export function CreateInstanceModal({
         </Field>
 
         <div className="grid gap-4 md:grid-cols-2">
-          <Field label="SSH 用户名">
+          <Field label={windows ? 'Windows 用户名' : 'SSH 用户名'}>
             <input
               required
               pattern="[a-z_][a-z0-9_\-]{0,31}"
@@ -533,8 +551,10 @@ export function CreateInstanceModal({
               className={monoInputClass}
             />
           </Field>
-          <Field label="SSH 密码">
+          <Field label={windows ? 'Windows 登录密码' : 'SSH 密码'}>
             <input
+              type="password"
+              minLength={windows ? 8 : undefined}
               required
               value={sshPassword}
               onChange={(event) => setSshPassword(event.target.value)}
@@ -544,7 +564,7 @@ export function CreateInstanceModal({
           </Field>
         </div>
 
-        {canUseDesktop && (
+        {!windows && canUseDesktop && (
           <label className="flex h-9 items-center gap-2 rounded-lg border border-line bg-canvas px-3 text-[12px]">
             <input
               type="checkbox"
@@ -556,6 +576,7 @@ export function CreateInstanceModal({
           </label>
         )}
 
+        {!windows && <>
         <InstanceMountsEditor mounts={mounts} onChange={setMounts} />
 
         <div className="rounded-xl border border-line bg-canvas">
@@ -630,11 +651,12 @@ export function CreateInstanceModal({
           )}
         </div>
 
+        </>}
         <ErrorLine message={error} />
 
         <div className="flex justify-end gap-2 border-t border-line pt-4">
           <Button onClick={onClose}>取消</Button>
-          <Button type="submit" variant="primary" disabled={busy}>
+          <Button type="submit" variant="primary" disabled={busy || Boolean(selectedPreset?.unavailable_reason)}>
             {busy ? '提交中…' : '创建'}
           </Button>
         </div>
@@ -2143,12 +2165,16 @@ export function DesktopModal({
               新窗口
             </a>
           </div>
-          <iframe
+          {selected.runtime === 'windows' ? (
+            <div className="rounded-xl border border-line bg-canvas px-4 py-6 text-sm text-muted">
+              Windows 桌面需要在新窗口输入创建实例时设置的用户名和密码。
+            </div>
+          ) : <iframe
             key={selected.id}
             src={selected.desktop_url}
             title={`${selected.name} 桌面`}
             className="h-[62dvh] min-h-[300px] w-full rounded-lg border border-line bg-canvas sm:h-[520px]"
-          />
+          />}
         </div>
       ) : (
         <div className="rounded-xl border border-line px-4 py-12 text-center text-[12px] text-faint">暂无桌面实例</div>

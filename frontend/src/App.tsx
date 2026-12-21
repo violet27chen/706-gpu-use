@@ -1,21 +1,23 @@
-import { useEffect, useState } from 'react'
+import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { AlertTriangle, HelpCircle, Menu, Moon, Sun } from 'lucide-react'
 import { api, clearToken, getToken } from './api'
 import { getTheme, setTheme, type ThemeChoice } from './theme'
 import type { Instance, SystemAlert, User } from './types'
 import { isPathForPage, PAGE_PATHS, pathToPage, Sidebar, type PageId } from './components/Sidebar'
-import { TerminalPanel } from './components/TerminalPanel'
 import { LoginPage } from './pages/LoginPage'
-import { DashboardPage } from './pages/DashboardPage'
-import { InstancesPage } from './pages/InstancesPage'
-import { StoragePage } from './pages/StoragePage'
-import { ImagesPage } from './pages/ImagesPage'
-import { UsersPage } from './pages/UsersPage'
-import { LogsPage } from './pages/LogsPage'
-import { SettingsPage } from './pages/SettingsPage'
-import { OpenClawPage } from './pages/OpenClawPage'
-import { GuidePage } from './pages/GuidePage'
-import { GlobalLoading } from './components/GlobalLoading'
+import { GlobalLoading, PageLoading } from './components/GlobalLoading'
+import { PageBoundary } from './components/PageBoundary'
+
+const DashboardPage = lazy(() => import('./pages/DashboardPage').then((page) => ({ default: page.DashboardPage })))
+const InstancesPage = lazy(() => import('./pages/InstancesPage').then((page) => ({ default: page.InstancesPage })))
+const StoragePage = lazy(() => import('./pages/StoragePage').then((page) => ({ default: page.StoragePage })))
+const ImagesPage = lazy(() => import('./pages/ImagesPage').then((page) => ({ default: page.ImagesPage })))
+const UsersPage = lazy(() => import('./pages/UsersPage').then((page) => ({ default: page.UsersPage })))
+const LogsPage = lazy(() => import('./pages/LogsPage').then((page) => ({ default: page.LogsPage })))
+const SettingsPage = lazy(() => import('./pages/SettingsPage').then((page) => ({ default: page.SettingsPage })))
+const OpenClawPage = lazy(() => import('./pages/OpenClawPage').then((page) => ({ default: page.OpenClawPage })))
+const GuidePage = lazy(() => import('./pages/GuidePage').then((page) => ({ default: page.GuidePage })))
+const TerminalPanel = lazy(() => import('./components/TerminalPanel').then((panel) => ({ default: panel.TerminalPanel })))
 
 const PAGE_TITLES: Record<PageId, string> = {
   dashboard: '系统概览',
@@ -47,9 +49,14 @@ export default function App() {
   const [navOpen, setNavOpen] = useState(false)
   const [alerts, setAlerts] = useState<SystemAlert[]>([])
   const [themeChoice, setThemeChoice] = useState<ThemeChoice>(() => getTheme())
+  const [terminalRouteId, setTerminalRouteId] = useState(() => parseTerminalInstanceId(window.location.pathname))
+  const menuButton = useRef<HTMLButtonElement>(null)
+  const mainContent = useRef<HTMLElement>(null)
 
   function navigateTo(next: PageId, replace = false) {
     setPage(next)
+    setTerminalInstance(null)
+    setTerminalRouteId(null)
     const targetPath = PAGE_PATHS[next]
     if (window.location.pathname !== targetPath) {
       if (replace) {
@@ -61,6 +68,9 @@ export default function App() {
   }
 
   function openTerminal(instance: Instance) {
+    if (instance.runtime === 'windows') return
+    setPage('instances')
+    setTerminalRouteId(instance.id)
     setTerminalInstance(instance)
     const targetPath = `/instances/${instance.id}/terminal`
     if (window.location.pathname !== targetPath) {
@@ -69,10 +79,16 @@ export default function App() {
   }
 
   function closeTerminal() {
+    setTerminalRouteId(null)
     setTerminalInstance(null)
     if (parseTerminalInstanceId(window.location.pathname) !== null) {
       window.history.replaceState({ page: 'instances' }, '', '/instances')
     }
+  }
+
+  function closeNavigation() {
+    setNavOpen(false)
+    menuButton.current?.focus()
   }
 
   function toggleTheme() {
@@ -87,15 +103,19 @@ export default function App() {
   useEffect(() => {
     const onPopState = () => {
       const nextPath = window.location.pathname
+      const nextTerminalId = parseTerminalInstanceId(nextPath)
       setPage(pathToPage(nextPath))
-      if (parseTerminalInstanceId(nextPath) === null) {
-        setTerminalInstance(null)
-      }
+      setTerminalRouteId(nextTerminalId)
+      setTerminalInstance((current) => current?.id === nextTerminalId ? current : null)
       setNavOpen(false)
     }
     window.addEventListener('popstate', onPopState)
     return () => window.removeEventListener('popstate', onPopState)
   }, [])
+
+  useLayoutEffect(() => {
+    if (mainContent.current) mainContent.current.scrollTop = 0
+  }, [page])
 
   useEffect(() => {
     const expired = () => setUser(null)
@@ -134,20 +154,23 @@ export default function App() {
     if (!isPathForPage(window.location.pathname, resolved)) {
       window.history.replaceState({ page: resolved }, '', targetPath)
     }
-    const termId = parseTerminalInstanceId(window.location.pathname)
-    if (resolved === 'instances' && termId !== null && terminalInstance?.id !== termId) {
-      api
-        .instances(true)
-        .then((rows) => {
-          const found = rows.find((item) => item.id === termId && item.status === 'running' && item.can_manage)
-          if (found) setTerminalInstance(found)
-          else window.history.replaceState({ page: 'instances' }, '', '/instances')
-        })
-        .catch(() => undefined)
-    }
     const pageTitle = resolved === 'dashboard' && !isAdminUser ? '我的概览' : PAGE_TITLES[resolved]
     document.title = `${pageTitle} · 706 工坊算力平台`
-  }, [ready, user, page, terminalInstance?.id])
+  }, [ready, user, page])
+
+  useEffect(() => {
+    if (!user || page !== 'instances' || terminalRouteId === null || terminalInstance?.id === terminalRouteId) return
+    let active = true
+    api.instances(true).then((rows) => {
+      if (!active) return
+      const found = rows.find((item) => item.id === terminalRouteId && item.status === 'running' && item.can_manage && item.runtime !== 'windows')
+      if (found) setTerminalInstance(found)
+      else closeTerminal()
+    }).catch(() => {
+      if (active) closeTerminal()
+    })
+    return () => { active = false }
+  }, [user, page, terminalRouteId, terminalInstance?.id])
 
   useEffect(() => {
     if (!user || user.role !== 'admin') {
@@ -177,6 +200,7 @@ export default function App() {
     setPage('dashboard')
     window.history.replaceState(null, '', '/login')
     setTerminalInstance(null)
+    setTerminalRouteId(null)
     setPreselectedImage(null)
     setNavOpen(false)
   }
@@ -190,9 +214,7 @@ export default function App() {
   if (!ready) {
     return (
       <>
-        <div className="mono flex h-full items-center justify-center bg-canvas px-4 text-center text-[10px] tracking-[0.14em] text-faint">
-          706 WORKSHOP
-        </div>
+        <div className="flex h-full items-center justify-center bg-canvas px-4"><PageLoading label="正在连接平台…" /></div>
         <GlobalLoading />
       </>
     )
@@ -206,6 +228,7 @@ export default function App() {
             const target = redirectPath || PAGE_PATHS[page] || '/dashboard'
             const nextPage = pathToPage(target)
             setPage(nextPage)
+            setTerminalRouteId(parseTerminalInstanceId(target))
             setRedirectPath('')
             window.history.replaceState({ page: nextPage }, '', target)
             setUser(loggedIn)
@@ -219,6 +242,8 @@ export default function App() {
   const isAdmin = user.role === 'admin'
   const visiblePage: PageId =
     !isAdmin && (page === 'users' || page === 'logs') ? 'dashboard' : page
+  const pageTitle = visiblePage === 'dashboard' && !isAdmin ? '我的概览' : PAGE_TITLES[visiblePage]
+  const darkTheme = themeChoice === 'dark' || (themeChoice === 'auto' && window.matchMedia('(prefers-color-scheme: dark)').matches)
 
   return (
     <div className="app-shell flex overflow-hidden bg-canvas">
@@ -226,47 +251,37 @@ export default function App() {
         user={user}
         page={visiblePage}
         open={navOpen}
-        onClose={() => setNavOpen(false)}
+        onClose={closeNavigation}
         onPage={(next) => {
           navigateTo(next)
-          setTerminalInstance(null)
           setNavOpen(false)
+          mainContent.current?.focus({ preventScroll: true })
         }}
         onLogout={logout}
       />
-      <main className="flex min-w-0 flex-1 flex-col">
+      <div className="flex min-w-0 flex-1 flex-col">
         <header className="flex h-14 shrink-0 items-center justify-between gap-3 border-b border-line bg-panel px-4 sm:px-6">
           <div className="flex min-w-0 items-center gap-3">
             <button
               type="button"
+              ref={menuButton}
               onClick={() => setNavOpen(true)}
-              title="导航"
-              aria-label="导航"
-              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-line text-muted hover:border-strong hover:text-fg lg:hidden"
+              title="打开导航"
+              aria-label="打开导航"
+              aria-controls="platform-navigation"
+              aria-expanded={navOpen}
+              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-line text-muted hover:border-strong hover:text-fg lg:hidden"
             >
-              <Menu size={16} />
+              <Menu aria-hidden="true" size={17} />
             </button>
-            <span className="hidden text-[13px] font-medium text-muted lg:inline">
-              {{
-                dashboard: isAdmin ? '算力计算 / 系统概览' : '算力计算 / 我的概览',
-                instances: '算力计算 / 实例管理',
-                openclaw: '算力计算 / 我的助手',
-                storage: '数据与镜像 / 文件管理',
-                images: '数据与镜像 / 镜像管理',
-                users: '平台管理 / 成员管理',
-                logs: '平台管理 / 操作日志',
-                settings: '个人中心 / 账户设置',
-                guide: '个人中心 / 使用文档',
-              }[visiblePage]}
-            </span>
+            <span className="truncate text-sm font-medium text-muted">{pageTitle}</span>
           </div>
-          <div className="flex min-w-0 items-center gap-2.5">
+          <div className="flex shrink-0 items-center gap-1.5 sm:gap-2.5">
             {alerts.length > 0 && (
               <button
                 type="button"
                 onClick={() => {
                   navigateTo('dashboard')
-                  setTerminalInstance(null)
                   setNavOpen(false)
                 }}
                 title={alerts.map((item) => `${item.title}：${item.message}`).join('\n')}
@@ -276,76 +291,80 @@ export default function App() {
                     : 'border-warn/30 bg-warn/10 text-warn'
                 }`}
               >
-                <AlertTriangle size={12} />
-                <span>{alerts.length} 项预警</span>
+                <AlertTriangle aria-hidden="true" size={12} />
+                <span aria-label={`${alerts.length} 项预警`}>{alerts.length}<span className="hidden sm:inline"> 项预警</span></span>
               </button>
             )}
-            <span className="mono hidden rounded-md bg-raised px-2 py-1 text-[11px] text-faint sm:inline">
-              {window.location.host}
-            </span>
             <button
               type="button"
               onClick={() => {
                 navigateTo('guide')
-                setTerminalInstance(null)
                 setNavOpen(false)
               }}
               title="使用文档"
               aria-label="使用文档"
-              className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border transition ${
+              className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border transition ${
                 visiblePage === 'guide'
                   ? 'border-accent/40 bg-accent-soft text-accent'
                   : 'border-line bg-panel text-muted hover:border-strong hover:text-fg'
               }`}
             >
-              <HelpCircle size={14} />
+              <HelpCircle aria-hidden="true" size={16} />
             </button>
             <button
               type="button"
               onClick={toggleTheme}
-              title="切换浅色/深色主题"
-              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-line bg-panel text-muted hover:border-strong hover:text-fg"
+              title={darkTheme ? '切换浅色主题' : '切换深色主题'}
+              aria-label={darkTheme ? '切换浅色主题' : '切换深色主题'}
+              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-line bg-panel text-muted hover:border-strong hover:text-fg"
             >
-              {themeChoice === 'dark' ? <Sun size={14} /> : <Moon size={14} />}
+              {darkTheme ? <Sun aria-hidden="true" size={16} /> : <Moon aria-hidden="true" size={16} />}
             </button>
           </div>
         </header>
-        <div className="min-h-0 min-w-0 flex-1 overflow-y-auto px-4 py-5 sm:px-6 sm:py-6">
-          <div className="mx-auto max-w-[1440px]">
-          {visiblePage === 'dashboard' && (
-            <DashboardPage
-              user={user}
-              admin={isAdmin}
-              onNavigateInstances={() => navigateTo('instances')}
-              onOpenTerminal={openTerminal}
-            />
-          )}
-          {visiblePage === 'instances' && (
-            <InstancesPage
-              user={user}
-              onOpenTerminal={openTerminal}
-              initialImage={preselectedImage}
-              onConsumeInitialImage={() => setPreselectedImage(null)}
-              onNavigateImages={() => navigateTo('images')}
-            />
-          )}
-          {visiblePage === 'openclaw' && <OpenClawPage user={user} />}
-          {visiblePage === 'storage' && <StoragePage />}
-          {visiblePage === 'images' && (
-            <ImagesPage user={user} onLaunchImage={handleLaunchFromImage} />
-          )}
-          {visiblePage === 'users' && <UsersPage currentUserId={user.id} />}
-          {visiblePage === 'logs' && <LogsPage />}
-          {visiblePage === 'settings' && <SettingsPage user={user} onUserUpdated={setUser} />}
-          {visiblePage === 'guide' && <GuidePage onNavigate={(next) => navigateTo(next)} />}
+        <main ref={mainContent} id="main-content" tabIndex={-1} className="min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-contain px-4 py-5 outline-none sm:px-6 sm:py-7">
+          <div className="mx-auto max-w-[1440px] pb-5">
+            <PageBoundary key={visiblePage}>
+              <Suspense fallback={<PageLoading label={`正在加载${pageTitle}…`} />}>
+                {visiblePage === 'dashboard' && (
+                  <DashboardPage
+                    user={user}
+                    admin={isAdmin}
+                    onNavigateInstances={() => navigateTo('instances')}
+                    onOpenTerminal={openTerminal}
+                  />
+                )}
+                {visiblePage === 'instances' && (
+                  <InstancesPage
+                    user={user}
+                    onOpenTerminal={openTerminal}
+                    initialImage={preselectedImage}
+                    onConsumeInitialImage={() => setPreselectedImage(null)}
+                    onNavigateImages={() => navigateTo('images')}
+                  />
+                )}
+                {visiblePage === 'openclaw' && <OpenClawPage user={user} />}
+                {visiblePage === 'storage' && <StoragePage />}
+                {visiblePage === 'images' && <ImagesPage user={user} onLaunchImage={handleLaunchFromImage} />}
+                {visiblePage === 'users' && <UsersPage currentUserId={user.id} />}
+                {visiblePage === 'logs' && <LogsPage />}
+                {visiblePage === 'settings' && <SettingsPage user={user} onUserUpdated={setUser} />}
+                {visiblePage === 'guide' && <GuidePage onNavigate={navigateTo} />}
+              </Suspense>
+            </PageBoundary>
           </div>
-        </div>
-      </main>
+        </main>
+      </div>
       {terminalInstance && (
-        <TerminalPanel
-          instance={terminalInstance}
-          onClose={closeTerminal}
-        />
+        <PageBoundary key={terminalInstance.id} onDismiss={closeTerminal}>
+          <Suspense fallback={(
+            <div className="fixed inset-x-0 bottom-5 z-50 mx-auto w-fit rounded-xl border border-line bg-panel shadow-card">
+              <PageLoading label="正在加载终端…" />
+            </div>
+          )}>
+            <TerminalPanel instance={terminalInstance} onClose={closeTerminal} />
+          </Suspense>
+        </PageBoundary>
       )}
       <GlobalLoading />
     </div>

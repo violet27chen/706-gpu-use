@@ -19,12 +19,12 @@
 - **多规格 GPU 分配与显存限额（`lib706vgpu.so`）**
   - 支持按显卡型号与数量申请（24GB 宿主机自动提供 4GB `GTX 1650`、6GB `RTX 3050`、8GB `RTX 4060` / `RTX 3070` / `RTX 5060`、10GB `RTX 3080`、12GB `RTX 3060` / `RTX 4070` / `RTX 5070`、16GB `RTX 4060 Ti` / `RTX 4080` / `RTX 5060 Ti` / `RTX 5070 Ti` / `RTX 5080` / `Tesla T4`、20GB `RTX A4500`、24GB `RTX 3090` / `RTX 4090 D` / `L4`；大显存宿主机自动扩展至 32GB `RTX 5090`、48GB `RTX 6000 Ada`、80GB `A100` / `H100`），支持同实例多型号混选；
   - **弹性共享调度**。每个实例至多分配宿主机物理卡总数，同一实例的多张 GPU 分配在不同的物理卡上。调度优先选择剩余分配额度充足的卡，额度不足时允许跨实例超卖。实际分配受卡型容量、用户配额和 IP 池约束。
-  - **容器内 NVML / CUDA 拦截库**。`lib706vgpu.so` 通过预加载拦截相关接口，报告分配的型号与显存限额。显存限额在用户态生效。同一物理卡上的进程仍会竞争物理显存，规格库存数字用于容量参考。
+  - **容器内 NVML / CUDA 拦截库**。`lib706vgpu.so` 通过预加载拦截相关接口，报告分配的型号与显存限额。Linux x86-64 拦截库兼容 CentOS 7 的 glibc 2.17。管理员的「系统概览」显示真实物理卡。同一物理卡上的进程仍会竞争物理显存，规格库存数字用于容量参考。
 - **角色分级概览**
   - **管理员**在「系统概览」查看 Docker 状态、主机运行时间、CPU、内存、磁盘和负载。物理 GPU 卡片默认展示利用率、温度、功耗和显存用量，可展开查看趋势、占用实例和进程，也可展开告警查看详情。通过「我的实例」切换到个人视图。
   - **普通成员**在「我的概览」查看实例与配额。个人和共创实例按状态排列，运行中的实例可直接打开终端或已启用的桌面。SSH、镜像、资源配置和 GPU 规格列表按需展开，临期和到期实例在页首提醒。管理员的「我的实例」使用同一视图。
 - **独立内网 IP 实例（ipvlan L2）**：每个实例从局域网 IP 池分配独立 IP，SSH 固定 `22` 端口、Web VNC 固定 `6080` 端口，无需宿主机端口映射；平台自动创建宿主机 `ipvl706` shim 接口与 `/32` 路由，实现宿主机与实例互通。
-- **多系统基础与 GNOME 桌面镜像**：内置 Ubuntu 22.04/24.04、CentOS 7、Rocky Linux 9（CentOS 9 兼容）、PyTorch、TensorFlow、Transformers、CUDA、vLLM、Ollama 及 YOLO 全系列预设镜像；Ubuntu 22.04/24.04、CentOS 7、Rocky Linux 9 均支持一键切换为预装 GNOME + noVNC 的桌面镜像。
+- **系统与桌面镜像**。Ubuntu 22.04/24.04、CentOS 7、Rocky Linux 9 支持预装 GNOME 和 noVNC 的 Linux 桌面。Windows 11 预设通过 [Dockur Windows](https://github.com/dockur/windows) 启动独立虚拟机，使用 2 核 CPU、4 GB 内存和 64 GB 虚拟系统盘。首次启动从微软下载 Windows 安装镜像，桌面使用创建时设置的账号密码。支持 KVM 加速，也可使用速度较慢的软件模拟。使用 Windows 需具备有效许可。
 - **实例共创与零停机转移**：
   - **实例共创**：支持创建者直接添加合作者，或其他成员点击「申请共创」；创建者/管理员通过页面顶部待审批提示条或「合作者」弹窗一键通过/拒绝，合作者拥有启动、停止、重启、编辑、Web 终端、文件管理、桌面、提交镜像、查看 Loss 等完整使用权限，仅不可销毁或转移实例；
   - **实例转移**：创建者或管理员可将实例零停机转移给其他成员，保留容器运行状态与宿主机 `/data` 持久化目录。
@@ -61,7 +61,7 @@
 | `/users` | 成员管理（管理员） | 新建/启停/删除成员、重置密码、调整实例配额 |
 | `/logs` | 操作日志（管理员） | 查看平台操作审计记录 |
 | `/settings` | 账户设置 | 修改登录密码、查看个人配额、切换亮暗主题 |
-| `/guide`（别名 `/docs`） | 使用文档 | 交互式平台指南与宣传短片（支持 `#film` `#assistant` `#multi-gpu` `#storage-lease` `#loss`） |
+| `/guide`（别名 `/docs`） | 使用文档 | 概览、Windows 与 Linux 实例连接、数据和租期、训练与助手指南。支持 `#overview` `#instances` `#storage-lease` `#multi-gpu` `#loss` `#assistant` `#film`。 |
 
 ---
 
@@ -207,6 +207,8 @@ PRESET_REGISTRY=docker.m.daocloud.io sh deploy/desktop/build.sh centos7 rocky9
 | `JWT_SECRET` | 内置值 | 生产环境必须改为长随机字符串 |
 | `PUBLIC_HOST` / `API_PORT` | 自动探测 / `80` | 平台访问地址与监听端口（`network_mode: host`） |
 | `JOB_SFTP_PORT` | `2222` | 平台内置 SFTP 服务监听端口 |
+| `WINDOWS_VM_IMAGE` | `${PRESET_REGISTRY}/dockurr/windows:6.06` | Windows 11 虚拟桌面封装镜像，启动后通过实例 IP 的 `8006` 端口连接 |
+| `WINDOWS_VM_ALLOW_SOFTWARE` | `true` | 缺少 `/dev/kvm` 时允许软件模拟。设为 `false` 时，Windows 创建需要 KVM。Windows 运行方式均需要 `/dev/net/tun`。 |
 | `INSTANCE_NETWORK` | `706-lan` | 实例 ipvlan Docker 网络名 |
 | `INSTANCE_NET_PARENT` | 自动探测 | 宿主机物理网卡；留空按默认路由网卡探测 |
 | `INSTANCE_SUBNET` / `INSTANCE_GATEWAY` | 自动探测 | 实例局域网网段与网关 |

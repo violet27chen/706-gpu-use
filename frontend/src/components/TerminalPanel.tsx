@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { X } from 'lucide-react'
+import { Maximize2, Minimize2, X } from 'lucide-react'
 import type { Instance } from '../types'
 import { WebTerminal } from './WebTerminal'
 
@@ -19,6 +19,7 @@ export function TerminalPanel({
   const [isWide, setIsWide] = useState(
     () => typeof window !== 'undefined' && window.matchMedia('(min-width: 1024px)').matches,
   )
+  const [expanded, setExpanded] = useState(false)
   const widthRef = useRef(width)
   const draggingRef = useRef(false)
 
@@ -68,11 +69,11 @@ export function TerminalPanel({
           document.body.style.cursor = 'col-resize'
           document.body.style.userSelect = 'none'
         }}
-        className="hidden w-1 shrink-0 cursor-col-resize bg-line hover:bg-accent lg:block"
+        className={`hidden w-1 shrink-0 cursor-col-resize bg-line hover:bg-accent ${expanded ? '' : 'lg:block'}`}
       />
       <aside
-        className="shell-dark fixed inset-0 z-40 flex h-full w-full shrink-0 flex-col border-l border-line bg-canvas lg:static lg:z-auto lg:w-auto"
-        style={isWide ? { width } : undefined}
+        className={`shell-dark fixed inset-0 z-40 flex h-full w-full shrink-0 flex-col border-l border-line bg-canvas ${expanded ? '' : 'lg:static lg:z-auto lg:w-auto'}`}
+        style={isWide && !expanded ? { width: `min(${width}px, calc(100vw - 420px))` } : undefined}
       >
         <div className="flex h-[48px] shrink-0 items-center justify-between gap-2 border-b border-line px-3">
           <div className="mono min-w-0 truncate text-[11px] text-fg">
@@ -80,15 +81,27 @@ export function TerminalPanel({
             {instance.name}
             <span className="ml-2 text-[10px] text-faint">:{instance.ssh_port}</span>
           </div>
-          <button
-            type="button"
-            title="关闭"
-            aria-label="关闭"
-            onClick={onClose}
-            className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-line text-muted hover:border-accent hover:text-accent"
-          >
-            <X size={13} />
-          </button>
+          <div className="flex shrink-0 items-center gap-2">
+            <button
+              type="button"
+              title={expanded ? '恢复分栏' : '全屏终端'}
+              aria-label={expanded ? '恢复分栏' : '全屏终端'}
+              aria-pressed={expanded}
+              onClick={() => setExpanded((value) => !value)}
+              className="hidden h-8 w-8 items-center justify-center rounded-md border border-line text-muted hover:border-accent hover:text-accent lg:flex"
+            >
+              {expanded ? <Minimize2 aria-hidden="true" size={15} /> : <Maximize2 aria-hidden="true" size={15} />}
+            </button>
+            <button
+              type="button"
+              title="关闭终端"
+              aria-label="关闭终端"
+              onClick={onClose}
+              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-line text-muted hover:border-accent hover:text-accent"
+            >
+              <X aria-hidden="true" size={13} />
+            </button>
+          </div>
         </div>
         <div className="min-h-0 flex-1">
           <WebTerminal instanceId={instance.id} />

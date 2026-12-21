@@ -503,6 +503,12 @@ export function ImagesPage({
               {img.error}
             </div>
           )}
+          {img.unavailable_reason && (
+            <p className="mt-3 rounded-lg border border-warn/25 bg-warn/10 px-3 py-2 text-xs text-warn">{img.unavailable_reason}</p>
+          )}
+          {img.software_emulation && !img.unavailable_reason && (
+            <p className="mt-3 text-xs text-muted">软件模拟 · 首次安装较慢</p>
+          )}
 
           <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-[10px] text-faint">
             <span className="truncate">
@@ -523,9 +529,9 @@ export function ImagesPage({
         <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-line pt-3">
           <button
             type="button"
-            disabled={working || img.status === 'error'}
+            disabled={working || img.status === 'error' || Boolean(img.unavailable_reason)}
             onClick={() => onLaunchImage(img.image_ref)}
-            className="inline-flex h-7 items-center gap-1 rounded-md border border-accent px-2.5 text-[11px] text-accent hover:bg-accent hover:text-canvas disabled:cursor-not-allowed disabled:opacity-35"
+            className="inline-flex min-h-8 items-center gap-1.5 rounded-lg border border-accent/35 px-3 text-xs font-medium text-accent hover:bg-accent hover:text-accent-ink disabled:cursor-not-allowed disabled:opacity-45"
           >
             <Play size={11} />
             以此新建实例
@@ -597,7 +603,7 @@ export function ImagesPage({
       />
 
       <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-1.5">
+        <div role="group" aria-label="镜像可见范围" className="flex flex-wrap items-center gap-1.5">
           {(
             [
               ['all', `全部 (${images.length})`],
@@ -608,6 +614,7 @@ export function ImagesPage({
             <button
               key={key}
               type="button"
+              aria-pressed={tab === key}
               onClick={() => {
                 setTab(key)
                 setCategory('all')
@@ -626,17 +633,20 @@ export function ImagesPage({
         <div className="relative w-full sm:w-64">
           <Search size={13} className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-faint" />
           <input
+            type="search"
+            aria-label="搜索镜像"
             value={keyword}
             onChange={(e) => setKeyword(e.target.value)}
             placeholder="搜索镜像名称、框架或地址…"
-            className="h-8 w-full rounded-lg border border-line bg-canvas pl-8 pr-3 text-[11px] text-fg placeholder:text-faint focus:border-accent focus:outline-none"
+            className="h-10 w-full rounded-lg border border-line bg-panel pl-8 pr-3 text-base text-fg placeholder:text-faint sm:text-sm"
           />
         </div>
       </div>
 
-      <div className="mb-4 flex flex-wrap items-center gap-1.5">
+      <div role="group" aria-label="镜像分类" className="mb-4 flex flex-wrap items-center gap-1.5">
         <button
           type="button"
+          aria-pressed={category === 'all'}
           onClick={() => setCategory('all')}
           className={`h-7 rounded-full border px-2.5 text-[11px] transition-colors ${
             category === 'all'
@@ -650,6 +660,7 @@ export function ImagesPage({
           <button
             key={cat.key}
             type="button"
+            aria-pressed={category === cat.key}
             onClick={() => setCategory(cat.key)}
             className={`h-7 rounded-full border px-2.5 text-[11px] transition-colors ${
               category === cat.key

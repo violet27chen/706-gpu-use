@@ -197,6 +197,25 @@ DESKTOP_IMAGE_24 = os.getenv(
 DESKTOP_IMAGE_CENTOS7 = os.getenv("DESKTOP_IMAGE_CENTOS7", "workshop706/desktop:centos7").strip()
 DESKTOP_IMAGE_ROCKY9 = os.getenv("DESKTOP_IMAGE_ROCKY9", "workshop706/desktop:rocky9").strip()
 DESKTOP_IMAGE = DESKTOP_IMAGE_24
+WINDOWS_VM_IMAGE = os.getenv("WINDOWS_VM_IMAGE", f"{PRESET_REGISTRY}/dockurr/windows:6.06").strip()
+WINDOWS_VM_ALLOW_SOFTWARE = os.getenv("WINDOWS_VM_ALLOW_SOFTWARE", "true").strip().lower() in ("1", "true", "yes", "on")
+WINDOWS_VM_WEB_PORT = 8006
+
+
+def is_windows_image(image: str) -> bool:
+    return bool(WINDOWS_VM_IMAGE) and image == WINDOWS_VM_IMAGE
+
+
+def windows_vm_has_kvm() -> bool:
+    return any((root / "kvm").is_char_device() for root in (Path("/host_dev"), Path("/dev")))
+
+
+def windows_vm_unavailable_reason() -> str:
+    if not any((root / "net/tun").is_char_device() for root in (Path("/host_dev"), Path("/dev"))):
+        return "服务器没有提供 /dev/net/tun，无法启动 Windows 虚拟机"
+    if not windows_vm_has_kvm() and not WINDOWS_VM_ALLOW_SOFTWARE:
+        return "服务器未提供 KVM。需要启用嵌套虚拟化，或由管理员开启软件模拟。"
+    return ""
 
 # OpenClaw 多用户私聊实例默认配置（与宿主机同路径，保证 DooD 挂载一致）
 OPENCLAW_IMAGE = os.getenv("OPENCLAW_IMAGE", f"{PRESET_REGISTRY}/openclaw/openclaw:latest").strip()
@@ -549,6 +568,12 @@ _PRESETS = [
         "icon_key": "python",
         "description": "标准 Python 3.11 开发环境，适合数据处理、Web 服务与通用脚本",
     },
+    {
+        "image": WINDOWS_VM_IMAGE,
+        "label": "Windows 11 · 虚拟桌面",
+        "icon_key": "windows",
+        "description": "Windows 11 虚拟机。通过浏览器使用桌面，系统盘随实例保留。使用 CPU 运行。",
+    },
 ]
 PRESET_IMAGES = [
     {
@@ -568,6 +593,7 @@ VALID_ICON_KEYS = (
     "ubuntu",
     "centos",
     "rockylinux",
+    "windows",
     "pytorch",
     "tensorflow",
     "huggingface",
@@ -583,6 +609,8 @@ VALID_ICON_KEYS = (
 def infer_image_icon(image_ref: str) -> str:
     """根据镜像名自动推断官方 Logo 标识。"""
     text = (image_ref or "").lower()
+    if is_windows_image(image_ref) or "/dockurr/windows:" in f"/{text}":
+        return "windows"
     if "yolo" in text or "ultralytics" in text:
         return "yolo"
     if "vllm" in text:

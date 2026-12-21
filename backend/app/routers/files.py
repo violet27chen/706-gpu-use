@@ -35,6 +35,8 @@ def _instance(instance_id: int, current_user: User, db: Session) -> Instance:
         )
         if collab is None:
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="无权访问该实例")
+    if config.is_windows_image(instance.image):
+        raise HTTPException(status_code=400, detail="Windows 实例的文件请在桌面中管理")
     if instance.status != "running":
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="实例未运行")
     return instance

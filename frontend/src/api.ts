@@ -32,27 +32,40 @@ export function clearToken(): void {
   localStorage.removeItem(TOKEN_KEY)
 }
 
-// 全局请求加载状态：非静默请求进行中时显示全屏遮罩（轮询与文件操作等用 silent 跳过）
-let pendingRequests = 0
-const loadingListeners = new Set<(loading: boolean) => void>()
+export interface LoadingState {
+  active: boolean
+  blocking: boolean
+}
 
-export function subscribeLoading(listener: (loading: boolean) => void): () => void {
+// 后台轮询和自带进度的操作使用 silent。
+let pendingRequests = 0
+let pendingWrites = 0
+const loadingListeners = new Set<(loading: LoadingState) => void>()
+
+function loadingState(): LoadingState {
+  return { active: pendingRequests > 0, blocking: pendingWrites > 0 }
+}
+
+export function subscribeLoading(listener: (loading: LoadingState) => void): () => void {
   loadingListeners.add(listener)
-  listener(pendingRequests > 0)
+  listener(loadingState())
   return () => {
     loadingListeners.delete(listener)
   }
 }
 
 function emitLoading() {
-  const loading = pendingRequests > 0
+  const loading = loadingState()
   loadingListeners.forEach((listener) => listener(loading))
 }
 
 async function request<T>(path: string, options: RequestInit = {}, meta: { silent?: boolean } = {}): Promise<T> {
   const silent = meta.silent === true
+  const method = (options.method ?? 'GET').toUpperCase()
+  const writes = method !== 'GET' && method !== 'HEAD'
   if (!silent) {
     pendingRequests += 1
+    if (writes) pendingWrites += 1
     emitLoading()
   }
   try {
@@ -79,7 +92,8 @@ async function request<T>(path: string, options: RequestInit = {}, meta: { silen
     return body as T
   } finally {
     if (!silent) {
-      pendingRequests = Math.max(0, pendingRequests - 1)
+      pendingRequests -= 1
+      if (writes) pendingWrites -= 1
       emitLoading()
     }
   }
