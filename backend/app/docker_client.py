@@ -8,6 +8,7 @@ import shlex
 import threading
 import time
 from datetime import datetime
+from pathlib import Path
 from typing import Callable, Dict, Iterable, List, Optional, Set, Tuple
 
 import docker
@@ -60,6 +61,17 @@ def docker_available() -> bool:
         return True
     except (DockerException, APIError, OSError):
         return False
+
+
+def headless_image_for(image: str) -> str:
+    prepared = config.HEADLESS_IMAGE_MAP.get(image)
+    if not prepared:
+        return image
+    try:
+        get_client().images.get(prepared)
+    except NotFound:
+        return image
+    return prepared
 
 
 def container_name(owner: str, name: str) -> str:
@@ -253,19 +265,7 @@ if [ "$DESKTOP_ENABLED" = "1" ]; then
   [ -d /usr/share/novnc ] || NEED_DESKTOP=1
 fi
 
-fix_centos7_repos() {
-  [ -f /etc/redhat-release ] && grep -qi 'release 7\.' /etc/redhat-release || return 0
-  [ -d /etc/yum.repos.d ] || return 0
-  if grep -qs 'mirrorlist.centos.org' /etc/yum.repos.d/CentOS-*.repo 2>/dev/null; then
-    log "switching CentOS 7 repos to Aliyun vault mirror"
-    sed -i \
-      -e 's|^mirrorlist=|#mirrorlist=|g' \
-      -e 's|^#baseurl=http://mirror.centos.org/centos/\$releasever|baseurl=https://mirrors.aliyun.com/centos-vault/7.9.2009|g' \
-      -e 's|^baseurl=http://mirror.centos.org/centos/\$releasever|baseurl=https://mirrors.aliyun.com/centos-vault/7.9.2009|g' \
-      /etc/yum.repos.d/CentOS-*.repo 2>/dev/null || true
-    yum clean all >/dev/null 2>&1 || true
-  fi
-}
+__706_INSTALL_RPM_SSH__
 
 APT_READY=0
 PKG_MGR=""
@@ -277,7 +277,6 @@ if [ "$NEED_SSHD" = "1" ] || [ "$NEED_DESKTOP" = "1" ]; then
     PKG_MGR="dnf"
   elif command -v yum >/dev/null 2>&1; then
     PKG_MGR="yum"
-    fix_centos7_repos
   else
     log "container has no supported package manager (apt-get/dnf/yum), cannot install sshd/desktop"
   fi
@@ -288,14 +287,14 @@ if [ "$NEED_SSHD" = "1" ]; then
     set_progress 25 "安装 OpenSSH"
     log "installing openssh-server via apt-get"
     timeout 300 apt-get $APT_OPTS install -y -qq --no-install-recommends openssh-server >> "$LOG" 2>&1 || log "openssh-server install failed"
-  elif [ "$PKG_MGR" = "dnf" ]; then
+  elif [ "$PKG_MGR" = "dnf" ] || [ "$PKG_MGR" = "yum" ]; then
     set_progress 25 "安装 OpenSSH"
-    log "installing openssh-server via dnf"
-    timeout 300 dnf install -y -q openssh-server openssh-clients passwd >> "$LOG" 2>&1 || log "dnf openssh-server install failed"
-  elif [ "$PKG_MGR" = "yum" ]; then
-    set_progress 25 "安装 OpenSSH"
-    log "installing openssh-server via yum"
-    timeout 300 yum install -y -q openssh-server openssh-clients passwd >> "$LOG" 2>&1 || log "yum openssh-server install failed"
+    if ! install_rpm_ssh "$PKG_MGR" "${ID:-}" "${VERSION_ID:-}" >> "$LOG" 2>&1; then
+      tail -n 6 "$LOG" | sed 's/^/[706-init] /' >> "$LOG"
+      echo "error:无法从软件源安装 OpenSSH" > "$STATUS"
+      [ "$NO_KEEPALIVE" = "1" ] && exit 1
+      exec tail -f /dev/null
+    fi
   fi
 else
   set_progress 45 "OpenSSH 已安装"
@@ -641,7 +640,7 @@ else
   log "sshd NOT ready"
 fi
 [ "$NO_KEEPALIVE" = "1" ] || exec tail -f /dev/null
-"""
+""".replace("__706_INSTALL_RPM_SSH__", Path(__file__).with_name("install_rpm_ssh.sh").read_text(encoding="utf-8"))
 
 
 def _container_started_epoch(container) -> Optional[float]:

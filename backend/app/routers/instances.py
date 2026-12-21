@@ -140,6 +140,7 @@ def _serialize_instance(db: Session, instance: Instance, owner: User, current_us
         is_owner=is_owner,
         is_collaborator=is_collab,
         my_collab_status=my_status,
+        viewer_id=current_user.id,
         collaborators=approved,
         pending_requests=pending,
     )
@@ -291,7 +292,7 @@ def _provision_instance(instance_id: int) -> None:
                 report(int(pct * 35 / 100), stage)
 
             temp_tag = ""
-            launch_image = instance.image
+            launch_image = instance.image if instance.desktop_enabled else docker_client.headless_image_for(instance.image)
             if instance.needs_recreate:
                 old_container = docker_client.find_container(instance)
                 if old_container is not None:
@@ -715,11 +716,27 @@ def list_instances(
                 is_owner=is_owner,
                 is_collaborator=is_collab,
                 my_collab_status=my_status,
+                viewer_id=current_user.id,
                 collaborators=approved_map.get(instance.id, []),
                 pending_requests=pending_map.get(instance.id, []),
             )
         )
     return result
+
+
+@router.get("/collaboration/requests")
+def list_collaboration_requests(
+    current_user: User = Depends(get_current_user), db: Session = Depends(get_db),
+) -> Dict[str, List[Dict[str, Any]]]:
+    incoming, outgoing = [], []
+    for row in list_instances(db=db, current_user=current_user):
+        instance = {"instance_id": row["id"], "instance_name": row["name"], "owner": row["owner"]}
+        for request in row["pending_requests"]:
+            if request["id"] != current_user.id:
+                incoming.append({**instance, **request})
+        if row["my_collab_request"]:
+            outgoing.append({**instance, **row["my_collab_request"]})
+    return {"incoming": incoming, "outgoing": outgoing}
 
 
 @router.post("", status_code=status.HTTP_201_CREATED)
@@ -1472,6 +1489,26 @@ def approve_collaborator(
     db.commit()
     target = db.get(User, target_user_id)
     log_action(db, current_user, "同意实例合作", instance.name, target.username if target else str(target_user_id))
+    return _serialize_instance(db, instance, owner, current_user)
+
+
+@router.delete("/{instance_id}/collaborators/request")
+def cancel_collaboration_request(
+    instance_id: int,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> Dict[str, Any]:
+    row = db.query(Instance, User).join(User, Instance.owner_id == User.id).filter(Instance.id == instance_id).first()
+    if row is None:
+        raise HTTPException(status_code=404, detail="实例不存在")
+    instance, owner = row
+    removed = db.query(InstanceCollaborator).filter_by(
+        instance_id=instance_id, user_id=current_user.id, status="pending",
+    ).delete(synchronize_session=False)
+    if not removed:
+        raise HTTPException(status_code=409, detail="申请已处理或撤回")
+    db.commit()
+    log_action(db, current_user, "取消合作申请", instance.name, "")
     return _serialize_instance(db, instance, owner, current_user)
 
 

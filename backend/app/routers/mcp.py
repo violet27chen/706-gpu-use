@@ -9,7 +9,8 @@ from fastapi.responses import JSONResponse
 from pydantic import ValidationError
 from sqlalchemy.orm import Session
 
-from .. import schemas
+from .. import config, schemas
+from ..assistant import platform_instructions
 from ..auth import get_current_user
 from ..database import get_db
 from ..models import User
@@ -24,45 +25,40 @@ router = APIRouter(tags=["mcp"])
 
 MCP_PROTOCOL_VERSION = "2025-03-26"
 
-MCP_BASE_INSTRUCTIONS = (
-    "你已通过 MCP 接入 706 工坊算力平台。"
-    "1) 创建实例前先调用 get_gpus 查看当前可申请的 GPU 型号规格列表（gpu_models）。"
-    "2) 创建实例统一使用 gpu_requests 按 GPU 型号与数量申请（profile_id 与单实例上限务必以 get_gpus 实时返回的 gpu_models 为准，涵盖 4GB~24GB+ 多种 GTX/RTX 30/40/50、Tesla T4、L4 等型号，支持混选；平台采用弹性共享调度，不限全平台总实例数与总张数，单实例最多不超过 max_per_instance 张），训练与推理时按所选显存容量合理设置 batch size 避免 OOM。"
-    "3) 若已有 expired（14 天到期保留期）或 stopped 的同类实例，优先用 renew_instance 原地复原而非重复新建。"
-    "4) 多卡实例运行训练/推理时默认充分利用全部已分配 GPU（如 torchrun --nproc_per_node=N 或 YOLO device=0,1,...），启动后用 nvidia-smi 复核各卡利用率与显存。"
-    "5) 严格使用用户明确指定的数据集路径与配置文件进行训练或微调，严禁自行猜测、替换、下载或回退到默认示例数据集（如 coco128、MNIST、随机合成假数据等）；若用户未提供数据路径或路径不存在，必须先停止并向用户确认。"
-    "6) 代码、权重与日志统一保存在 /data，公共数据集直接读取 /datasets；自定义训练脚本默认每步/每轮追加写入 /data/loss.jsonl 或调用 push_instance_loss 以便平台实时展示 Loss 曲线。"
-    "7) 支持实例共创与零停机转移：创建者可通过 add_collaborator/approve_collaborator/remove_collaborator 管理共创成员与审批合作申请，其他成员可通过 request_collaboration 申请加入他人实例共创；转移实例使用 transfer_instance（不重启实例）。"
-)
-
-MCP_ADMIN_INSTRUCTIONS = (
-    "8) 【管理员权限】当前账号为平台管理员，可跨账号管理全体成员实例、不受个人实例配额限制、可使用 transfer_instance 无停机免配额划转实例、可管理任意实例的共创成员与审批，并可调用 admin_list_users 与 admin_get_logs 查看成员配额及审计日志。"
-    "对非自己名下的他人实例执行停止、重启、修改、执行命令、转移或变更共创成员前，必须先向管理员明确汇报实例名、归属人及当前运行状态并征得确认，避免误中断他人任务。"
-)
-
-MCP_USER_INSTRUCTIONS = (
-    "8) 【普通成员权限】当前账号为普通成员，可管理自己名下及已加入共创的实例（查看其他未加入实例为只读）；可对他人实例发起 request_collaboration 申请合作，也可将自己名下实例通过 list_user_choices 与 transfer_instance 移交给队友（受目标成员实例配额限制）。"
-)
+MCP_SERVER_VERSION = "1.7.0"
 
 MCP_TOOLS: List[Dict[str, Any]] = [
     {
         "name": "get_account",
-        "description": "查看当前登录账号信息、角色以及实例配额（注意：max_instances 或 max_gpus 为 0 表示不限制，请直接以 max_instances_label / max_gpus_label 为准向用户汇报，不要误报为 0 配额）。",
+        "description": "查看账号、角色和配额。展示配额时以 label 字段为准。",
         "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
     },
     {
         "name": "get_gpus",
-        "description": "查看当前可申请的 GPU 型号规格列表（gpu_models，含型号、显存容量与单实例最多可选张数；平台支持弹性共享调度，不限全平台总张数）。创建实例前必须先调用。",
+        "description": "查询可申请的 GPU 规格、显存和单实例上限。",
         "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
     },
     {
         "name": "list_instances",
-        "description": "列出当前可见的算力实例，包含实例 ID、名称、状态（running/stopped/expired）、独立 IP、GPU 型号规格、租期到期时间与 14 天保留期。",
+        "description": "列出可见实例、运行方式、状态、GPU 规格和租期。",
         "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
     },
     {
+        "name": "list_collaboration_requests",
+        "description": "查看收到和发出的合作申请，包括申请人、备注和时间。",
+        "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
+    },
+    {
+        "name": "cancel_collaboration_request",
+        "description": "撤回本人尚未审批的合作申请。",
+        "inputSchema": {
+            "type": "object", "properties": {"instance_id": {"type": "integer"}},
+            "required": ["instance_id"], "additionalProperties": False,
+        },
+    },
+    {
         "name": "list_images",
-        "description": "列出平台可用的预设及自定义镜像（包含 YOLO、PyTorch、大模型、机器人、Web 桌面等）。",
+        "description": "查询镜像、运行方式和可用状态。",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -78,15 +74,15 @@ MCP_TOOLS: List[Dict[str, Any]] = [
     },
     {
         "name": "create_instance",
-        "description": "创建新的 GPU 算力实例。调用前先调用 get_gpus 查看可用规格，再通过 gpu_requests 按 GPU 型号与张数申请（由平台自动调度，留空则创建纯 CPU 实例）。租期支持 1~3650 天。",
+        "description": "创建 Linux 或 Windows 实例。Linux GPU 使用 gpu_requests，Windows 使用浏览器桌面。",
         "inputSchema": {
             "type": "object",
             "properties": {
-                "name": {"type": "string", "description": "实例名（仅字母、数字、连字符），例如 yolo-train"},
-                "image": {"type": "string", "description": "镜像引用（从 list_images 的 image_ref 获取）"},
+                "name": {"type": "string", "description": "实例名，支持字母、数字和连字符"},
+                "image": {"type": "string", "description": "list_images 返回的 image_ref"},
                 "gpu_requests": {
                     "type": "array",
-                    "description": "按 GPU 型号与张数申请（profile_id 务必从 get_gpus 返回的 gpu_models 获取，如 rtx3050-6g / rtx4060-8g / rtx5070-12g / rtx5080-16g / rtx4090d-24g 等），支持混选",
+                    "description": "Linux GPU 申请列表，profile_id 以 get_gpus 返回为准",
                     "items": {
                         "type": "object",
                         "properties": {
@@ -97,12 +93,12 @@ MCP_TOOLS: List[Dict[str, Any]] = [
                         "additionalProperties": False,
                     },
                 },
-                "duration_days": {"type": "integer", "default": 7, "minimum": 1, "maximum": 3650, "description": "租期天数，默认 7，最长 3650（10 年）"},
+                "duration_days": {"type": "integer", "default": 7, "minimum": 1, "maximum": 3650, "description": "租期天数"},
                 "cpu_limit": {"type": "integer", "default": 0, "description": "CPU 核数上限，0 表示不限"},
-                "memory_limit_gb": {"type": "integer", "default": 0, "description": "内存上限（GB），0 表示不限"},
-                "shm_size_gb": {"type": "integer", "default": 0, "description": "共享内存 /dev/shm 大小（GB），0 表示默认"},
-                "ssh_user": {"type": "string", "default": "root", "description": "SSH 用户名，默认 root"},
-                "ssh_password": {"type": "string", "description": "SSH 密码，留空将自动生成安全随机密码"},
+                "memory_limit_gb": {"type": "integer", "default": 0, "description": "内存上限，单位 GB，0 表示不限"},
+                "shm_size_gb": {"type": "integer", "default": 0, "description": "共享内存，单位 GB，0 使用默认值"},
+                "ssh_user": {"type": "string", "default": "root", "description": "Linux SSH 或 Windows 桌面用户名"},
+                "ssh_password": {"type": "string", "description": "Linux 可自动生成，Windows 需要桌面密码"},
                 "desktop_enabled": {"type": "boolean", "default": False, "description": "是否启用 Web 桌面"},
                 "note": {"type": "string", "default": "", "description": "实例备注"},
             },
@@ -112,11 +108,11 @@ MCP_TOOLS: List[Dict[str, Any]] = [
     },
     {
         "name": "renew_instance",
-        "description": "为运行中、已停止或到期保留期（14 天内 expired）的实例续期，并可一键原地复原启动容器与 /data 数据，无需重建实例。",
+        "description": "续期并按需恢复已停止或到期保留的实例。",
         "inputSchema": {
             "type": "object",
             "properties": {
-                "instance_id": {"type": "integer", "description": "实例 ID（从 list_instances 获取）"},
+                "instance_id": {"type": "integer", "description": "实例 ID"},
                 "days": {"type": "integer", "default": 7, "minimum": 1, "maximum": 3650, "description": "续期天数"},
                 "start_after": {"type": "boolean", "default": True, "description": "续期后是否立即原地复原并启动实例"},
             },
@@ -126,7 +122,7 @@ MCP_TOOLS: List[Dict[str, Any]] = [
     },
     {
         "name": "control_instance",
-        "description": "启动（start）、停止（stop）或重启（restart）指定实例。",
+        "description": "启动、停止或重启实例。",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -139,14 +135,14 @@ MCP_TOOLS: List[Dict[str, Any]] = [
     },
     {
         "name": "exec_in_instance",
-        "description": "直接在指定实例容器内执行 Shell 命令（无需 SSH）。长耗时训练请用 nohup ... > /data/train.log 2>&1 & 后台运行；多卡实例请显式使用全部 GPU；训练任务必须严格使用用户指定的数据集路径，严禁自行猜测或使用默认示例数据集（如 coco128）。",
+        "description": "在 Linux 实例内执行已授权的 Shell 命令。Windows 使用桌面。",
         "inputSchema": {
             "type": "object",
             "properties": {
                 "instance_id": {"type": "integer", "description": "实例 ID"},
                 "command": {"type": "string", "description": "要在容器内执行的 bash 命令"},
                 "workdir": {"type": "string", "default": "/data", "description": "工作目录，默认 /data"},
-                "timeout": {"type": "integer", "default": 60, "minimum": 1, "maximum": 600, "description": "超时秒数（1~600）"},
+                "timeout": {"type": "integer", "default": 60, "minimum": 1, "maximum": 600, "description": "超时秒数"},
             },
             "required": ["instance_id", "command"],
             "additionalProperties": False,
@@ -154,7 +150,7 @@ MCP_TOOLS: List[Dict[str, Any]] = [
     },
     {
         "name": "get_instance_loss",
-        "description": "读取指定实例的实时训练与验证 Loss 曲线（自动识别 YOLO results.csv、HuggingFace trainer_state.json、通用 CSV/JSONL 与 /data/loss.jsonl）。",
+        "description": "读取指定实例的训练 Loss。",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -167,13 +163,13 @@ MCP_TOOLS: List[Dict[str, Any]] = [
     },
     {
         "name": "push_instance_loss",
-        "description": "向指定实例上报一条训练/验证 Loss 数据点，用于平台实时折线图展示。",
+        "description": "追加指定实例的训练 Loss。",
         "inputSchema": {
             "type": "object",
             "properties": {
                 "instance_id": {"type": "integer", "description": "实例 ID"},
-                "epoch": {"type": "number", "description": "当前 epoch（可选）"},
-                "step": {"type": "number", "description": "当前 step（可选）"},
+                "epoch": {"type": "number", "description": "训练轮次"},
+                "step": {"type": "number", "description": "训练步数"},
                 "train_loss": {"type": "number", "description": "训练 Loss 值"},
                 "val_loss": {"type": "number", "description": "验证 Loss 值"},
                 "reset": {"type": "boolean", "default": False, "description": "是否清空之前的 API 上报曲线重新开始"},
@@ -184,17 +180,17 @@ MCP_TOOLS: List[Dict[str, Any]] = [
     },
     {
         "name": "list_user_choices",
-        "description": "获取平台所有活跃成员的简要列表（id、username、display_name、role），常用于转移实例或添加共创成员前查找目标成员 ID。",
+        "description": "查询可邀请或接收实例转移的成员。",
         "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
     },
     {
         "name": "transfer_instance",
-        "description": "将实例零停机转移给另一位活跃成员（仅变更归属人，不重启容器，不中断运行中的任务）。管理员转移不受目标配额限制；执行前请确认目标成员。",
+        "description": "转移实例并保留运行状态与数据。",
         "inputSchema": {
             "type": "object",
             "properties": {
                 "instance_id": {"type": "integer", "description": "实例 ID"},
-                "target_user_id": {"type": "integer", "description": "目标成员 ID（从 list_user_choices 或 admin_list_users 获取）"},
+                "target_user_id": {"type": "integer", "description": "目标成员 ID"},
             },
             "required": ["instance_id", "target_user_id"],
             "additionalProperties": False,
@@ -202,12 +198,12 @@ MCP_TOOLS: List[Dict[str, Any]] = [
     },
     {
         "name": "add_collaborator",
-        "description": "【实例共创】由实例创建者或管理员直接添加另一位活跃成员加入该实例共创（无需审批，立即生效）。",
+        "description": "添加共创成员。",
         "inputSchema": {
             "type": "object",
             "properties": {
                 "instance_id": {"type": "integer", "description": "实例 ID"},
-                "user_id": {"type": "integer", "description": "要添加的成员 ID（从 list_user_choices 或 admin_list_users 获取）"},
+                "user_id": {"type": "integer", "description": "要添加的成员 ID"},
             },
             "required": ["instance_id", "user_id"],
             "additionalProperties": False,
@@ -215,7 +211,7 @@ MCP_TOOLS: List[Dict[str, Any]] = [
     },
     {
         "name": "request_collaboration",
-        "description": "【实例共创】向他人创建的实例提交合作申请，待创建者或管理员同意后即可共同访问和操作该实例。",
+        "description": "向实例创建者提交合作申请。",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -228,12 +224,12 @@ MCP_TOOLS: List[Dict[str, Any]] = [
     },
     {
         "name": "approve_collaborator",
-        "description": "【实例共创】由实例创建者或管理员同意某位成员的合作申请，使其加入实例共创。",
+        "description": "同意指定成员的合作申请。",
         "inputSchema": {
             "type": "object",
             "properties": {
                 "instance_id": {"type": "integer", "description": "实例 ID"},
-                "target_user_id": {"type": "integer", "description": "申请人成员 ID（见 list_instances 返回的 pending_requests）"},
+                "target_user_id": {"type": "integer", "description": "list_collaboration_requests 返回的申请人 ID"},
             },
             "required": ["instance_id", "target_user_id"],
             "additionalProperties": False,
@@ -241,12 +237,12 @@ MCP_TOOLS: List[Dict[str, Any]] = [
     },
     {
         "name": "remove_collaborator",
-        "description": "【实例共创】移除共创成员或拒绝合作申请（创建者/管理员），或取消自己的申请/退出共创（成员本人）。",
+        "description": "拒绝申请、移除成员或退出共创。",
         "inputSchema": {
             "type": "object",
             "properties": {
                 "instance_id": {"type": "integer", "description": "实例 ID"},
-                "target_user_id": {"type": "integer", "description": "要移除/拒绝的成员 ID（退出或取消申请时填自己的 user id）"},
+                "target_user_id": {"type": "integer", "description": "要拒绝或移除的成员 ID，退出时使用本人 ID"},
             },
             "required": ["instance_id", "target_user_id"],
             "additionalProperties": False,
@@ -257,12 +253,12 @@ MCP_TOOLS: List[Dict[str, Any]] = [
 MCP_ADMIN_TOOLS: List[Dict[str, Any]] = [
     {
         "name": "admin_list_users",
-        "description": "【管理员专属】查看全平台成员列表、角色、启用状态、实例/GPU 配额与当前占用情况。",
+        "description": "查看成员与配额。",
         "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
     },
     {
         "name": "admin_get_logs",
-        "description": "【管理员专属】查看平台最近操作审计日志（包含操作人、动作、目标与详情）。",
+        "description": "查看平台操作日志。",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -276,6 +272,10 @@ MCP_ADMIN_TOOLS: List[Dict[str, Any]] = [
 
 def _jsonrpc_ok(req_id: Any, result: Any) -> JSONResponse:
     return JSONResponse({"jsonrpc": "2.0", "id": req_id, "result": result})
+
+
+def available_tools(user: User) -> List[Dict[str, Any]]:
+    return MCP_TOOLS + MCP_ADMIN_TOOLS if user.role == "admin" else MCP_TOOLS
 
 
 def _jsonrpc_err(req_id: Any, code: int, message: str) -> JSONResponse:
@@ -333,17 +333,27 @@ def _dispatch_tool(name: str, args: Dict[str, Any], db: Session, current_user: U
         return {
             "available": raw.get("available", False),
             "scheduling_mode": "elastic_shared",
-            "total_quota": "不限制（单实例最多不超过 max_per_instance 张）",
+            "total_quota": "按单实例规格上限申请",
             "gpu_models": models,
         }
     if name == "list_instances":
         rows = instances_router.list_instances(db=db, current_user=current_user)
         return [_sanitize_instance_for_ai(r) for r in rows]
+    if name == "list_collaboration_requests":
+        return instances_router.list_collaboration_requests(current_user=current_user, db=db)
+    if name == "cancel_collaboration_request":
+        return _sanitize_instance_for_ai(instances_router.cancel_collaboration_request(
+            instance_id=int(args["instance_id"]), current_user=current_user, db=db,
+        ))
     if name == "list_images":
         scope = str(args.get("scope") or "all")
         return images_router.list_images(scope=scope, db=db, current_user=current_user)
     if name == "create_instance":
         raw = dict(args)
+        if config.is_windows_image(raw.get("image", "")):
+            if not raw.get("ssh_password"):
+                raise HTTPException(status_code=400, detail="请在网页中设置 Windows 桌面密码并创建实例")
+            raw.setdefault("ssh_user", "workshop")
         if not raw.get("ssh_password"):
             raw["ssh_password"] = f"706-{secrets.token_urlsafe(9)}"
         payload = schemas.CreateInstanceRequest(**raw)
@@ -447,6 +457,7 @@ def mcp_info():
         "name": "706-compute",
         "protocol": "mcp-streamable-http",
         "version": MCP_PROTOCOL_VERSION,
+        "server_version": MCP_SERVER_VERSION,
         "endpoint": "/mcp",
         "auth": "Authorization: Bearer <token>",
     }
@@ -486,8 +497,8 @@ async def mcp_rpc(
             {
                 "protocolVersion": client_ver if client_ver in ("2024-11-05", "2025-03-26", "2025-06-18") else MCP_PROTOCOL_VERSION,
                 "capabilities": {"tools": {"listChanged": False}},
-                "serverInfo": {"name": "706-compute", "version": "1.6.0"},
-                "instructions": MCP_BASE_INSTRUCTIONS + (MCP_ADMIN_INSTRUCTIONS if current_user.role == "admin" else MCP_USER_INSTRUCTIONS),
+                "serverInfo": {"name": "706-compute", "version": MCP_SERVER_VERSION},
+                "instructions": platform_instructions(current_user.role),
             },
         )
 
@@ -495,8 +506,7 @@ async def mcp_rpc(
         return _jsonrpc_ok(req_id, {})
 
     if method == "tools/list":
-        tools = MCP_TOOLS + MCP_ADMIN_TOOLS if current_user.role == "admin" else MCP_TOOLS
-        return _jsonrpc_ok(req_id, {"tools": tools})
+        return _jsonrpc_ok(req_id, {"tools": available_tools(current_user)})
 
     if method == "tools/call":
         tool_name = str(params.get("name") or "")

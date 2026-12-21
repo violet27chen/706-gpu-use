@@ -227,6 +227,10 @@ UBUNTU_2204_IMAGE = f"{PRESET_REGISTRY}/library/ubuntu:22.04"
 UBUNTU_2404_IMAGE = f"{PRESET_REGISTRY}/library/ubuntu:24.04"
 CENTOS_7_IMAGE = f"{PRESET_REGISTRY}/library/centos:7"
 ROCKY_9_IMAGE = f"{PRESET_REGISTRY}/library/rockylinux:9"
+HEADLESS_IMAGE_MAP = {
+    CENTOS_7_IMAGE: "workshop706/headless:centos7",
+    ROCKY_9_IMAGE: "workshop706/headless:rocky9",
+}
 
 # 基础系统镜像 → 对应版本预装 GNOME 桌面的镜像
 DESKTOP_IMAGE_MAP = {

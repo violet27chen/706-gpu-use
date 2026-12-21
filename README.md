@@ -4,7 +4,7 @@
   <p>面向实验室 / 工坊内网的单机多用户 GPU 算力池管理平台</p>
   <p>
     <img src="frontend/public/nvidia-logo.svg" width="16" height="16" alt="NVIDIA" />
-    <strong>NVIDIA vGPU / CUDA</strong> · Python 3.11 + FastAPI · React 18 · Docker ipvlan L2 · MCP v1.6.0
+    <strong>NVIDIA vGPU / CUDA</strong> · Python 3.11 + FastAPI · React 18 · Docker ipvlan L2 · MCP v1.7.0
   </p>
 </div>
 
@@ -34,10 +34,7 @@
   - 可视化文件管理（浏览、上传、下载、新建目录、在线编辑文本）及内置 SFTP 服务（默认端口 `2222`）；
   - 公共只读数据集 `/datasets` 与公共缓存 `/cache` 自动挂载；
   - 训练 Loss 监控（自动扫描 `/data` 下常见训练日志并绘制曲线）。
-- **AI 助手接入（MCP v1.6 + 提示词 + 微信 OpenClaw）**：
-  - 内置标准 **MCP Streamable HTTP** 服务端（`/mcp`，协议 `2024-11-05` / `2025-03-26`，服务版本 `1.6.0`），支持按显卡型号申请实例、实例启停/续期/共创审批/转移、GPU 库存与镜像查询等工具；所有对外 AI 接口自动脱敏宿主机与底层调度字段，并明确 `0` 配额为「不限制」；
-  - 支持外部 AI 提示词一键复制（单实例或全账号，按角色区分）；
-  - 内置专属微信助手（OpenClaw 容器编排与私聊控制）。
+- **AI 助手接入**。`/mcp` 提供 Streamable HTTP，服务版本 `1.7.0`，支持查询 GPU、镜像和实例、管理租期、审批或撤回合作申请。外部提示词、单实例提示词和微信助手技能同步覆盖当前功能。
 - **全页面独立路由**：所有主页面、子标签与实例终端均绑定独立 URL，支持直接打开、刷新保持、浏览器前进后退与登录后自动回跳。
 
 ---
@@ -101,7 +98,7 @@
 │           ├── terminal.py    # WebSocket Web SSH 终端与补全
 │           ├── images.py      # 本地镜像、拉取与容器提交
 │           ├── users.py       # 成员与配额管理、用户选项列表
-│           ├── mcp.py         # MCP v1.6 Streamable HTTP 服务端
+│           ├── mcp.py         # MCP Streamable HTTP 服务端
 │           ├── openclaw.py    # 微信 OpenClaw 专属助手管理
 │           └── misc.py        # 预设镜像 / 操作日志 / 管理员系统指标 / 公开配置
 ├── frontend/
@@ -164,6 +161,13 @@ docker compose up -d --build
 ---
 
 ## 预设镜像与 CentOS / 桌面镜像一键拉取
+
+服务器可预构建仅包含 OpenSSH 的 CentOS 7 和 Rocky Linux 9 镜像。平台会优先使用本地 `workshop706/headless:centos7` 和 `workshop706/headless:rocky9`，无桌面实例启动时无需联网安装 OpenSSH。
+
+```bash
+docker build -f deploy/headless/Dockerfile --build-arg BASE_IMAGE=docker.m.daocloud.io/library/centos:7 -t workshop706/headless:centos7 .
+docker build -f deploy/headless/Dockerfile --build-arg BASE_IMAGE=docker.m.daocloud.io/library/rockylinux:9 -t workshop706/headless:rocky9 .
+```
 
 平台内置 `deploy/pull-presets.sh`，自动读取 `backend/app/config.py` 中的 `PRESET_IMAGES` 并支持国内镜像站自动回退：
 

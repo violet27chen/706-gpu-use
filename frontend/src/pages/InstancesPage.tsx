@@ -431,10 +431,11 @@ export function InstancesPage({
   }
 
   const pendingCollabItems = instances.flatMap((inst) =>
-    canAdminInstance(inst) && inst.pending_requests && inst.pending_requests.length > 0
-      ? inst.pending_requests.map((req) => ({ instance: inst, request: req }))
+    canAdminInstance(inst)
+      ? (inst.pending_requests ?? []).filter((req) => req.id !== user.id).map((req) => ({ instance: inst, request: req }))
       : [],
   )
+  const outgoingCollabItems = instances.filter((instance) => instance.my_collab_status === 'pending')
 
   function buildMenu(instance: Instance): MenuItem[] {
     if (!canManageInstance(instance)) {
@@ -585,7 +586,7 @@ export function InstancesPage({
     setBusyId(instance.id)
     setError('')
     try {
-      const updated = await api.removeCollaborator(instance.id, user.id)
+      const updated = await api.cancelCollaborationRequest(instance.id)
       setInstances((rows) => rows.map((row) => (row.id === updated.id ? updated : row)))
       setNotice(`已取消对实例 ${instance.name} 的合作申请`)
     } catch (err) {
@@ -606,12 +607,10 @@ export function InstancesPage({
           {pending ? (
             <button
               type="button"
-              disabled={busyId === instance.id}
-              onClick={() => void cancelCollabRequest(instance)}
-              title="点击取消合作申请"
+              onClick={() => document.getElementById('outgoing-collaboration')?.scrollIntoView({ block: 'nearest' })}
               className="inline-flex h-6 items-center gap-1 rounded-md border border-accent/40 bg-accent-soft px-2 text-[10.5px] text-accent hover:border-accent disabled:opacity-40"
             >
-              已申请合作
+              查看申请
             </button>
           ) : (
             <button
@@ -815,34 +814,32 @@ export function InstancesPage({
       )}
 
       {pendingCollabItems.length > 0 && (
-        <div className="mb-3 rounded-lg border border-accent/40 bg-accent-soft/40 px-3.5 py-2.5">
+        <section aria-labelledby="incoming-collaboration-title" className="mb-4 rounded-xl border border-line bg-panel px-4 py-3.5">
           <div className="mb-2 flex items-center gap-1.5 text-[11.5px] font-medium text-accent">
             <Users size={13} />
-            <span>待审批的合作申请 · {pendingCollabItems.length}</span>
+            <h2 id="incoming-collaboration-title" className="text-sm font-semibold">待审批申请 · {pendingCollabItems.length}</h2>
           </div>
           <div className="space-y-1.5">
             {pendingCollabItems.map(({ instance, request }) => (
               <div
                 key={`${instance.id}-${request.id}`}
-                className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-line bg-panel px-3 py-2 text-[11.5px]"
+                className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 rounded-lg border border-line bg-canvas px-3 py-2.5 text-sm"
               >
                 <div className="min-w-0">
                   <span className="font-medium text-fg">
                     {request.display_name || request.username}
                   </span>
-                  <span className="mono ml-1 text-[10.5px] text-faint">{request.username}</span>
                   <span className="mx-1.5 text-muted">申请加入</span>
                   <span className="mono font-medium text-fg">{instance.name}</span>
-                  {request.note && (
-                    <span className="ml-2 text-muted">· {request.note}</span>
-                  )}
+                  {request.created_at && <span className="ml-2 text-xs text-muted">{request.created_at}</span>}
+                  {request.note && <p className="mt-1 break-words text-sm text-muted">{request.note}</p>}
                 </div>
                 <div className="flex shrink-0 items-center gap-1.5">
                   <button
                     type="button"
                     disabled={busyId === instance.id}
                     onClick={() => void quickApproveCollab(instance, request.id, request.username)}
-                    className="h-6 rounded-md bg-accent px-2.5 text-[11px] font-medium text-canvas hover:opacity-90 disabled:opacity-40"
+                    className="min-h-8 rounded-md bg-accent px-2.5 text-xs font-medium text-accent-ink hover:opacity-90 disabled:opacity-40"
                   >
                     同意
                   </button>
@@ -865,7 +862,31 @@ export function InstancesPage({
               </div>
             ))}
           </div>
-        </div>
+        </section>
+      )}
+
+      {outgoingCollabItems.length > 0 && (
+        <section id="outgoing-collaboration" aria-labelledby="outgoing-collaboration-title" className="mb-4 rounded-xl border border-line bg-panel px-4 py-3.5">
+          <h2 id="outgoing-collaboration-title" className="mb-2 text-sm font-semibold text-fg">我的合作申请 · {outgoingCollabItems.length}</h2>
+          <ul className="divide-y divide-line">
+            {outgoingCollabItems.map((instance) => (
+              <li key={instance.id} className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2 py-2.5 text-sm">
+                <div className="min-w-0 flex-1 basis-44">
+                  <div className="flex flex-wrap items-center gap-x-2">
+                    <span className="break-words font-medium text-fg">{instance.name}</span>
+                    <span className="text-xs text-warn">待审批</span>
+                  </div>
+                  <p className="mt-1 flex flex-wrap gap-x-2 text-xs text-muted">
+                    {instance.owner && <span>创建者 {instance.owner_display_name || instance.owner}</span>}
+                    {instance.my_collab_request?.created_at && <span>{instance.my_collab_request.created_at}</span>}
+                  </p>
+                  {instance.my_collab_request?.note && <p className="mt-1 break-words text-sm text-fg">{instance.my_collab_request.note}</p>}
+                </div>
+                <Button disabled={busyId === instance.id} onClick={() => void cancelCollabRequest(instance)}>撤回申请</Button>
+              </li>
+            ))}
+          </ul>
+        </section>
       )}
 
       <div className="mb-3">

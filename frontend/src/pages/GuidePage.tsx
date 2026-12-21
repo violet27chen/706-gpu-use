@@ -162,7 +162,7 @@ export function GuidePage({ onNavigate }: { onNavigate: (page: PageId) => void }
               </div>
               <div>
                 <dt className="font-semibold text-fg">MCP 接入</dt>
-                <dd className="mt-1">切换到「MCP 接入」，将配置复制到支持 Streamable HTTP 的 MCP 客户端。配置包含个人令牌，请保存到受信任的位置。</dd>
+                <dd className="mt-1">选择「MCP」，复制对应客户端的配置。工具列表按账号权限显示，支持查看、审批和撤回合作申请。</dd>
               </div>
               <div>
                 <dt className="font-semibold text-fg">微信专属助手</dt>

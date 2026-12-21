@@ -228,6 +228,7 @@ export interface Instance {
   can_admin_instance?: boolean
   is_collaborator?: boolean
   my_collab_status?: '' | 'approved' | 'pending'
+  my_collab_request?: CollaborationRequest | null
   collaborators?: InstanceCollaborator[]
   pending_requests?: CollaborationRequest[]
 }

@@ -271,6 +271,8 @@ export const api = {
     request<Instance>(`/api/instances/${id}/collaborators/${target_user_id}/approve`, json('POST')),
   removeCollaborator: (id: number, target_user_id: number) =>
     request<Instance>(`/api/instances/${id}/collaborators/${target_user_id}`, { method: 'DELETE' }),
+  cancelCollaborationRequest: (id: number) =>
+    request<Instance>(`/api/instances/${id}/collaborators/request`, { method: 'DELETE' }),
   userChoices: () =>
     request<Array<{ id: number; username: string; display_name: string; role: string }>>(
       '/api/users/choices',
@@ -491,7 +493,16 @@ export const api = {
   openclawAdminInstances: () =>
     request<OpenClawInstance[]>('/api/openclaw/admin/instances', undefined, { silent: true }),
   openclawExternalToken: (expires_days = 30) =>
-    request<{ token: string; expires_days: number; username: string; role: 'admin' | 'user' }>(
+    request<{
+      token: string
+      expires_days: number
+      username: string
+      role: 'admin' | 'user'
+      instructions: string
+      api_guide: string
+      mcp_version: string
+      tools: string[]
+    }>(
       '/api/openclaw/external-token',
       json('POST', { expires_days }),
       { silent: true },

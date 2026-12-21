@@ -45,6 +45,7 @@ def instance_out(
     is_owner: bool = True,
     is_collaborator: bool = False,
     my_collab_status: str = "",
+    viewer_id: Optional[int] = None,
     collaborators: Optional[List[Dict[str, Any]]] = None,
     pending_requests: Optional[List[Dict[str, Any]]] = None,
 ) -> Dict[str, Any]:
@@ -127,6 +128,7 @@ def instance_out(
         "can_admin_instance": bool(admin or is_owner),
         "is_collaborator": bool(is_collaborator),
         "my_collab_status": my_collab_status,
+        "my_collab_request": next((item for item in pending_requests or [] if item["id"] == viewer_id), None),
         "collaborators": collaborators or [],
         "pending_requests": (pending_requests or []) if (admin or is_owner) else [],
     }

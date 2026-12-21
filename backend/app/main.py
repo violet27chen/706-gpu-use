@@ -31,6 +31,9 @@ async def lifespan(app: FastAPI):
         seeded = seed_preset_images(db)
         if seeded:
             log.info("已同步 %s 个预设公开镜像到镜像库", seeded)
+        refreshed = openclaw.refresh_platform_skills(db)
+        if refreshed:
+            log.info("已更新 %s 个助手的平台技能", refreshed)
         reset_count = images.reset_stale_images(db)
         if reset_count:
             log.info("已复位 %s 个因重启中断的镜像任务状态", reset_count)

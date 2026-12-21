@@ -6,6 +6,8 @@ RUN npm install --registry=https://registry.npmmirror.com --no-audit --no-fund
 COPY frontend/ ./
 RUN npm run build
 
+FROM ${REGISTRY}/library/centos:7 AS vgpu-abi
+
 FROM ${REGISTRY}/library/python:3.11-slim AS vgpu-build
 WORKDIR /vgpu
 RUN for f in /etc/apt/sources.list /etc/apt/sources.list.d/debian.sources /etc/apt/sources.list.d/*.list /etc/apt/sources.list.d/*.sources; do \
@@ -21,7 +23,12 @@ RUN for f in /etc/apt/sources.list /etc/apt/sources.list.d/debian.sources /etc/a
     && apt-get install -y --no-install-recommends gcc libc6-dev \
     && rm -rf /var/lib/apt/lists/*
 COPY backend/vgpu/libvgpu.c /vgpu/libvgpu.c
-RUN gcc -shared -fPIC -O2 -Wall -o /vgpu/lib706vgpu.so /vgpu/libvgpu.c -Wl,--no-as-needed -l:libdl.so.2 -Wl,--as-needed
+# Link against the CentOS ABI so dlvsym binds to libdl on older guests.
+COPY --from=vgpu-abi /lib64/libdl-2.17.so /vgpu/abi/libdl.so.2
+COPY --from=vgpu-abi /lib64/libc-2.17.so /vgpu/abi/libc.so.6
+COPY --from=vgpu-abi /lib64/ld-2.17.so /vgpu/abi/ld-linux-x86-64.so.2
+RUN gcc -shared -fPIC -O2 -Wall -nostdlib -Wl,-z,defs -L/vgpu/abi \
+    -o /vgpu/lib706vgpu.so /vgpu/libvgpu.c -l:libdl.so.2 -l:libc.so.6 -l:ld-linux-x86-64.so.2
 
 FROM ${REGISTRY}/library/python:3.11-slim
 ENV PYTHONDONTWRITEBYTECODE=1 \

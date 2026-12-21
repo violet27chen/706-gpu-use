@@ -9,6 +9,7 @@ import threading
 import time
 from datetime import datetime, timezone
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 from typing import Any, Dict, List, Optional
 
 from docker.errors import APIError, DockerException, NotFound
@@ -16,10 +17,12 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 
 from .. import config, docker_client, schemas
+from ..assistant import PLATFORM_ADMIN_API_GUIDE, PLATFORM_API_GUIDE, platform_instructions
 from ..auth import create_access_token, get_current_user, require_admin
 from ..database import SessionLocal, get_db
 from ..models import OpenClawInstance, SystemSetting, User
 from ..utils import log_action
+from .mcp import MCP_SERVER_VERSION, available_tools
 
 router = APIRouter(prefix="/api/openclaw", tags=["openclaw"])
 log = logging.getLogger("workshop706.openclaw")
@@ -245,179 +248,110 @@ def _chown_safe(path: Path, uid: int = 0, gid: int = 0, mode: Optional[int] = No
         pass
 
 
+def _write_assistant_file(path: Path, content: str, mode: int = 0o644) -> None:
+    if path.is_file() and not path.is_symlink() and path.read_text(encoding="utf-8") == content:
+        return
+    with NamedTemporaryFile(dir=path.parent, prefix=".706-assistant-", delete=False) as stream:
+        pending = Path(stream.name)
+        stream.write(content.encode("utf-8"))
+    try:
+        _chown_safe(pending, mode=mode)
+        pending.replace(path)
+    finally:
+        pending.unlink(missing_ok=True)
+
+
+def _update_workspace_prompt(path: Path, content: str, legacy_header: str, legacy_end: str) -> None:
+    start = "<!-- 706-platform:start -->"
+    end = "<!-- 706-platform:end -->"
+    current = path.read_text(encoding="utf-8") if path.is_file() and not path.is_symlink() else ""
+    before, marker, rest = current.partition(start)
+    if marker and end in rest:
+        _, _, after = rest.partition(end)
+    elif current.startswith(legacy_header) and legacy_end in current:
+        _, _, after = current.partition(legacy_end)
+        before = ""
+    else:
+        before = current.rstrip() + "\n\n" if current.strip() else ""
+        after = "\n"
+    _write_assistant_file(path, f"{before}{start}\n{content.rstrip()}\n{end}{after}")
+
+
 def _write_platform_skill(
     state_dir: Path,
     workspace_dir: Path,
     owner: Optional[User] = None,
 ) -> None:
-    """为每个用户的 OpenClaw 自动注入 706 算力平台操作技能（严格受限于该用户自身权限）。"""
     role = owner.role if owner else "user"
     username = owner.username if owner else "current-user"
-    is_admin = role == "admin"
+    role_label = "管理员" if role == "admin" else "成员"
+    rules = platform_instructions(role)
+    api_guide = PLATFORM_API_GUIDE
+    if role == "admin":
+        api_guide += "\n" + PLATFORM_ADMIN_API_GUIDE
 
-    helper_script = """#!/bin/sh
-# 706 工坊算力平台 API 调用助手（自动携带当前用户权限令牌）
-# 用法: platform_api.sh <METHOD> <PATH> [JSON_BODY]
+    helper_script = r"""#!/bin/sh
 set -eu
-METHOD="${1:?missing HTTP method}"
-API_PATH="${2:?missing API path}"
-BODY="${3:-}"
-BASE="${PLATFORM_API_URL:-http://host.docker.internal:80}"
-TOKEN="${PLATFORM_API_TOKEN:-}"
-if [ -z "$TOKEN" ]; then
-  echo '{"detail":"未配置 PLATFORM_API_TOKEN，请在网页端点击保存并应用或重启 OpenClaw"}' >&2
-  exit 1
+method="${1:?missing HTTP method}"
+path="${2:?missing API path}"
+case "$path" in /api/*) ;; *) echo '仅支持平台 API 路径' >&2; exit 2;; esac
+base="${PLATFORM_API_URL:-http://host.docker.internal:80}"
+token="${PLATFORM_API_TOKEN:?请在平台重新应用助手配置}"
+url="${base%/}$path"
+if [ "$#" -ge 3 ]; then
+  exec curl -sS --connect-timeout 8 --max-time 660 -X "$method" "$url" \
+    -H "Authorization: Bearer $token" -H "Content-Type: application/json" --data "$3"
 fi
-URL="${BASE%/}${API_PATH}"
-if [ -n "$BODY" ]; then
-  exec curl -sS -X "$METHOD" "$URL" \\
-    -H "Authorization: Bearer $TOKEN" \\
-    -H "Content-Type: application/json" \\
-    -d "$BODY"
-else
-  exec curl -sS -X "$METHOD" "$URL" \\
-    -H "Authorization: Bearer $TOKEN"
-fi
+exec curl -sS --connect-timeout 8 --max-time 660 -X "$method" "$url" -H "Authorization: Bearer $token"
 """
 
-    admin_section = (
-        """
-### 管理员专属权限与接口（当前账号为管理员，可用）
-- **跨账号实例运维**：可管理全平台任意成员实例，不受个人实例与 GPU 配额限制；误建实例可直接调用 `POST /api/instances/{id}/transfer`（`{"target_user_id": 2}`）零停机划转。对非自己名下实例执行停止、重启、修改、执行命令、转移或销毁前，必须先核对归属人与运行状态并征得确认。
-- 成员列表：`GET /api/users`
-- 创建成员：`POST /api/users`（`{"username","display_name","password","role":"user","max_instances":0,"max_gpus":0}`）
-- 更新成员/配额/停用：`PATCH /api/users/{id}`
-- 重置成员密码：`POST /api/users/{id}/reset-password`
-- 删除成员：`DELETE /api/users/{id}?force=false`（删除前必须二次确认）
-- 平台全局设置：`GET /api/users/settings`、`PATCH /api/users/settings`
-- 平台操作日志：`GET /api/logs`
-- 全部成员的 OpenClaw 实例：`GET /api/openclaw/admin/instances`
-"""
-        if is_admin
-        else """
-### 权限边界（当前账号为普通成员）
-- 只能操作**自己名下**的实例、镜像、文件与个人设置，也可将自己名下实例通过 `POST /api/instances/{id}/transfer` 转移给其他活跃成员；查看他人的实例与 GPU 占用为只读。
-- 成员管理（`/api/users`）、操作日志（`/api/logs`）及管理员设置接口无权限，若接口返回 403，请直接如实告知用户无管理员权限。
-"""
+    helper_path = "/root/workspace/skills/706compute/platform_api.sh"
+    skill = (
+        "---\nname: 706compute\ndescription: 查询和管理 706 工坊算力平台\n---\n\n"
+        f"{rules}\n\n"
+        f"用 {helper_path} 调用平台接口。依次传请求方法、路径和可选 JSON。\n\n"
+        f"{api_guide}\n"
     )
+    for base in (state_dir, workspace_dir):
+        skill_dir = base / "skills" / "706compute"
+        if base.resolve() not in skill_dir.resolve().parents:
+            raise OSError("助手技能目录指向工作区之外")
+        skill_dir.mkdir(parents=True, exist_ok=True)
+        _chown_safe(skill_dir.parent)
+        _chown_safe(skill_dir)
+        _write_assistant_file(skill_dir / "SKILL.md", skill)
+        _write_assistant_file(skill_dir / "platform_api.sh", helper_script, mode=0o700)
 
-    skill_md = f"""---
-name: 706compute
-description: 操作 706 工坊算力平台（查看可选 GPU 型号库存、创建/启停/管理算力实例、管理镜像、浏览与管理文件存储、修改个人资料等），严格受限于当前登录用户的平台权限。
----
-
-# 706 工坊算力平台操作指南
-
-当前绑定的平台账号：`{username}`（角色：`{"管理员" if is_admin else "普通成员"}`）。
-所有请求都通过环境变量 `PLATFORM_API_URL` 和 `PLATFORM_API_TOKEN` 发起，后端会自动校验该用户的真实权限与配额。
-
-## 调用方式
-
-直接执行内置脚本（位于 `/root/workspace/skills/706compute/platform_api.sh`）：
-
-```sh
-/root/workspace/skills/706compute/platform_api.sh GET /api/gpus
-/root/workspace/skills/706compute/platform_api.sh POST /api/instances '{{"name":"train-1","image":"...","gpu_requests":[{{"profile_id":"rtx3060-12g","count":1}}],"ssh_user":"root","ssh_password":"...","desktop_enabled":false,"note":""}}'
-```
-
-## 常用能力清单
-
-### 1. 可用 GPU 算力规格（创建实例前必查）
-- 查看当前可申请的 GPU 型号规格与单实例可选张数（`vgpu_profiles`）：`GET /api/gpus`（平台采用弹性共享调度，不限全平台总张数，单实例最多不超过 `max_count_for_instance` 张）
-
-### 2. 算力实例管理、按型号选卡、租期续期与实例内执行命令
-- 列出可见实例（含 `can_manage`、`gpu_summary`、状态 `running/stopped/expired`、`expires_at`/`retain_until`）：`GET /api/instances`
-- 创建实例：`POST /api/instances`
-  - **按 GPU 型号与数量选卡**：传 `gpu_requests: [{{"profile_id":"rtx5070-12g","count":1}}]`（可用 `profile_id` 与单实例上限务必以 `GET /api/gpus` 的 `vgpu_profiles` 实时返回为准，涵盖 4GB~24GB+ 多种 GTX/RTX 30/40/50、Tesla T4、L4 等型号，支持混选，弹性共享不限总张数；留空则创建纯 CPU 实例）。
-  - 租期 `duration_days` 支持 `1~3650` 天（最长 10 年）；到期停机保留 14 天可原地复原，超期连同 `/data` 自动删除；Ubuntu 22.04/24.04、CentOS 7、Rocky Linux 9 支持 `desktop_enabled: true`。
-- **续期 / 到期原地复原**：`POST /api/instances/{{id}}/renew`（Body：`{{"days":7,"start_after":true}}`，总剩余时长上限 10 年；`expired` 实例可直接复原启动，无需重建）
-- **在实例内直接执行命令（无需 SSH）**：`POST /api/instances/{{id}}/exec`（Body：`{{"command":"nvidia-smi","workdir":"/data","timeout":60}}`，长任务用 `nohup ... > /data/run.log 2>&1 &` 后台运行）
-- 修改实例配置：`PATCH /api/instances/{{id}}`
-- **转移实例归属（容器不中断）**：`POST /api/instances/{{id}}/transfer`（Body：`{{"target_user_id":2}}`，成员列表查 `GET /api/users/choices`）
-- **实例共创**：添加共创成员 `POST /api/instances/{{id}}/collaborators`（`{{"user_id":2}}`）、申请合作 `POST /api/instances/{{id}}/collaborators/request`（`{{"note":"..."}}`）、同意申请 `POST /api/instances/{{id}}/collaborators/{{user_id}}/approve`、移除/拒绝/退出 `DELETE /api/instances/{{id}}/collaborators/{{user_id}}`
-- 启动 / 停止 / 重启实例：`POST /api/instances/{{id}}/start`、`/stop`、`/restart`
-- 销毁实例：`DELETE /api/instances/{{id}}`（**高风险操作，执行前务必先向用户确认**）
-
-### 3. 镜像管理
-- 查看镜像库：`GET /api/images?scope=all`（可选 `public` / `private` / `mine`）
-- 新增/拉取镜像：`POST /api/images`、`POST /api/images/{{id}}/pull`
-- 将实例保存为镜像：`POST /api/images/commit/{{instance_id}}`
-- 删除镜像：`DELETE /api/images/{{id}}?remove_local=false`（执行前先确认）
-
-### 4. 文件存储管理
-- 查看 SFTP 连接信息：`GET /api/storage/info`
-- 浏览目录：`GET /api/storage/list?path=`
-- 新建文件夹：`POST /api/storage/mkdir`（`{{"path":"..."}}`）
-- 重命名 / 复制 / 移动：`POST /api/storage/rename`、`/copy`、`/move`
-- 删除文件或目录：`POST /api/storage/delete`（`{{"paths":[...]}}`，执行前先确认）
-- 解压压缩包：`POST /api/storage/extract?path=...`
-
-### 5. 个人账户
-- 查看当前账号信息与配额：`GET /api/auth/me`（注意：`max_instances` 或 `max_gpus` 返回 `0` 表示**不限制**，绝不是禁止创建，向用户汇报时请直接使用 `max_instances_label` / `max_gpus_label` 或写「不限制」）
-- 修改昵称/用户名：`PATCH /api/auth/me`
-{admin_section}
-## 任务前资源检查与安全规范
-1. **按需选卡与防 OOM**：创建实例前先调用 `GET /api/gpus` 查看 `vgpu_profiles` 可选型号与单实例上限，按任务实际显存需求选择合适规格；在实例内运行训练/推理时按实例显存与内存容量合理设置 batch size 与 `num_workers`，避免 OOM。
-2. **优先复原而非重复新建**：已有 `expired`（保留期内）或 `stopped` 的同类实例时，优先通过 `/renew` 或 `/start` 原地复原。
-3. 执行**销毁实例、删除文件、删除镜像、删除成员、停止他人实例**等破坏性操作前，必须先列出目标名称并请用户明确确认。
-4. **严格使用用户提供的数据训练**：执行训练、微调或评估任务时，必须严格使用用户明确指定的数据集路径与配置，严禁自行猜测、替换、下载或回退到默认示例数据集（如 coco128、MNIST、随机合成假数据等）；若未提供或路径不存在，先停下向用户确认。
-5. 严禁向用户泄露 `PLATFORM_API_TOKEN` 或任何 API Key 原文。
-6. 若平台返回 `401`/`403`，如实说明权限不足或令牌失效原因，不要尝试绕过。
-"""
-
-    role_label = "管理员" if is_admin else "普通成员"
-    admin_cap_line = (
-        "- **平台管理（管理员权限）**：查看/创建/修改成员与 GPU 配额、重置密码、查看操作日志、修改平台全局设置。\n"
-        if is_admin
-        else "- **权限范围（普通成员）**：可管理自己名下的实例、镜像和个人文件；查看平台 GPU 和他人实例为只读，无管理员权限。\n"
+    prompts = (
+        ("SOUL.md", f"你是 {username} 的 706 工坊算力助手。\n回复简短直接。\n",
+         "# 身份设定", "优先说明你可以直接帮用户操作 706 工坊算力平台（按其账号权限）。"),
+        ("AGENTS.md", f"当前账号 {username} · {role_label}\n\n{rules}\n",
+         "# 706 工坊算力平台助手工作指南", "严禁输出或泄露 `PLATFORM_API_TOKEN` 或任何密钥原文。"),
+        ("TOOLS.md", f"平台工具使用 {helper_path}。接口清单见同目录的 SKILL.md。\n",
+         "# 706 工坊算力平台工具", "请阅读 `/root/workspace/skills/706compute/SKILL.md` 并直接调用该脚本。"),
     )
+    for filename, content, legacy_header, legacy_end in prompts:
+        _update_workspace_prompt(workspace_dir / filename, content, legacy_header, legacy_end)
 
-    soul_md = (
-        "# 身份设定\n\n"
-        f"你是 **706 工坊算力平台** 为成员 `{username}`（角色：{role_label}）配备的专属个人助手。\n"
-        "- 回复简洁直接、中文优先，面向算力平台日常运维与开发场景。\n"
-        "- 你已经内置并授权了 706 工坊算力平台的操作能力，**不要**自称「只能待在隔离沙箱里碰不到外部平台」。\n"
-        "- 自我介绍或被问到「你能做什么」时，优先说明你可以直接帮用户操作 706 工坊算力平台（按其账号权限）。\n"
-    )
 
-    agents_md = (
-        "# 706 工坊算力平台助手工作指南\n\n"
-        f"你已直接接入 **706 工坊算力平台**，当前绑定账号为 `{username}`（角色：{role_label}），"
-        "平台接口地址与用户权限令牌已通过环境变量 `PLATFORM_API_URL` 和 `PLATFORM_API_TOKEN` 自动注入，无需用户再单独授权。\n\n"
-        "## 你可以直接完成的平台操作\n"
-        "- **GPU 规格库存**：查询当前可申请的 GPU 型号规格与剩余可分配张数。\n"
-        "- **算力实例管理**：按 GPU 型号与数量创建实例、启停/重启/续期复原、实例共创、零停机转移、实例内执行命令及查看训练 Loss。\n"
-        "- **镜像管理**：浏览公共/私有镜像库、拉取新镜像、将实例打包为镜像。\n"
-        "- **文件存储管理**：浏览个人文件目录、新建文件夹、移动/复制/重命名/解压或删除文件。\n"
-        f"{admin_cap_line}\n"
-        "## 执行规范\n"
-        "1. 涉及平台查询或操作时，直接调用 `/root/workspace/skills/706compute/platform_api.sh`（详细接口见 `/root/workspace/skills/706compute/SKILL.md`），用真实返回数据作答，不要编造状态。\n"
-        "2. 执行**销毁实例、删除文件、删除镜像、删除成员、停止他人实例**等破坏性操作前，必须先列出具体目标并请用户确认。\n"
-        "3. 严禁输出或泄露 `PLATFORM_API_TOKEN` 或任何密钥原文。\n"
-    )
-
-    tools_md = (
-        "# 706 工坊算力平台工具\n\n"
-        "你已接入 706 工坊算力平台，内置脚本 `/root/workspace/skills/706compute/platform_api.sh` 可直接调用平台全部接口（自动携带当前用户权限令牌）。\n"
-        "当用户询问 GPU 状态、实例、镜像、文件、成员、日志或你的能力范围时，"
-        "请阅读 `/root/workspace/skills/706compute/SKILL.md` 并直接调用该脚本。\n"
-    )
-
-    for base_skill_dir in (state_dir / "skills" / "706compute", workspace_dir / "skills" / "706compute"):
-        base_skill_dir.mkdir(parents=True, exist_ok=True)
-        _chown_safe(base_skill_dir.parent)
-        _chown_safe(base_skill_dir)
-        skill_file = base_skill_dir / "SKILL.md"
-        skill_file.write_text(skill_md, encoding="utf-8")
-        _chown_safe(skill_file)
-        script_file = base_skill_dir / "platform_api.sh"
-        script_file.write_text(helper_script, encoding="utf-8")
-        _chown_safe(script_file, mode=0o700)
-
-    for fname, content in (("SOUL.md", soul_md), ("AGENTS.md", agents_md), ("TOOLS.md", tools_md)):
-        fpath = workspace_dir / fname
-        fpath.write_text(content, encoding="utf-8")
-        _chown_safe(fpath)
+def refresh_platform_skills(db: Session) -> int:
+    root = config.OPENCLAW_DATA_DIR.resolve()
+    count = 0
+    for instance, owner in db.query(OpenClawInstance, User).join(User, OpenClawInstance.owner_id == User.id):
+        store = Path(instance.host_dir).resolve()
+        state_dir, workspace_dir = store / ".openclaw", store / "workspace"
+        if root not in store.parents or not store.is_dir():
+            continue
+        if any(store not in path.resolve().parents for path in (state_dir, workspace_dir)):
+            continue
+        try:
+            state_dir.mkdir(exist_ok=True)
+            workspace_dir.mkdir(exist_ok=True)
+            _write_platform_skill(state_dir, workspace_dir, owner)
+            count += 1
+        except (OSError, UnicodeError) as exc:
+            log.warning("刷新助手 %s 的平台技能失败：%s", instance.id, exc)
+    return count
 
 
 def _write_state_config(
@@ -1144,4 +1078,8 @@ def issue_external_assistant_token(
         "expires_days": days,
         "username": current_user.username,
         "role": current_user.role,
+        "instructions": platform_instructions(current_user.role),
+        "api_guide": PLATFORM_API_GUIDE + ("\n" + PLATFORM_ADMIN_API_GUIDE if current_user.role == "admin" else ""),
+        "mcp_version": MCP_SERVER_VERSION,
+        "tools": [tool["name"] for tool in available_tools(current_user)],
     }
