@@ -1213,7 +1213,7 @@ def create_container(
             DeviceRequest(
                 driver="nvidia",
                 device_ids=[str(g) for g in gpu_ids],
-                capabilities=[["gpu"]],
+                capabilities=[["gpu", "compute", "utility", "graphics", "video", "display"]],
             )
         ]
         specs_env = vgpu.build_vgpu_specs_env(gpu_allocations or [])
@@ -1360,7 +1360,7 @@ def create_job_container(
             DeviceRequest(
                 driver="nvidia",
                 device_ids=[str(g) for g in gpu_ids],
-                capabilities=[["gpu"]],
+                capabilities=[["gpu", "compute", "utility", "graphics", "video", "display"]],
             )
         ]
     script = (command or "").strip() or JOB_AUTO_ENTRYPOINT
