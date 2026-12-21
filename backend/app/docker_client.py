@@ -867,46 +867,6 @@ def ensure_desktop_ui(container) -> None:
         pass
 
 
-def open_shell(container_id: str, cols: int = 100, rows: int = 30):
-    """创建容器内交互式 bash shell，返回 (exec_id, 可读写 socket)。"""
-    api = get_client().api
-    # 镜像内必须有 bash；缺失时直接给出明确错误，不静默降级为 sh。
-    container = get_client().containers.get(container_id)
-    probe = container.exec_run(["/bin/bash", "-c", "true"])
-    if probe.exit_code != 0:
-        raise RuntimeError("该镜像内没有 /bin/bash，无法提供 Web SSH；请换用含 bash 的镜像")
-    # 完全交给 bash：不覆盖 PS1，使用镜像自带的真实 bash 提示符
-    # readline 的输入/光标/历史/Ctrl+C 全部由 bash 原生控制
-    exec_info = api.exec_create(
-        container_id,
-        cmd=["/bin/bash", "-i"],
-        stdin=True,
-        tty=True,
-        stdout=True,
-        stderr=True,
-        environment={"TERM": "xterm-256color", "SHELL": "/bin/bash"},
-        workdir="/",
-    )
-    exec_id = exec_info["Id"]
-    sock = api.exec_start(exec_id, tty=True, detach=False, socket=True)
-    # 新版 docker-py（如 7.x + Docker 29）返回 socket.SocketIO 包装对象，
-    # 没有 recv/sendall；取出底层原始 socket，并取消 30 秒读超时避免终端空闲掉线。
-    raw = getattr(sock, "_sock", None)
-    if raw is not None:
-        sock = raw
-    if hasattr(sock, "settimeout"):
-        sock.settimeout(None)
-    try:
-        api.exec_resize(exec_id, height=max(1, rows), width=max(1, cols))
-    except (APIError, DockerException):
-        pass
-    return exec_id, sock
-
-
-def resize_shell(exec_id: str, cols: int, rows: int) -> None:
-    get_client().api.exec_resize(exec_id, height=max(1, rows), width=max(1, cols))
-
-
 def _is_mirror_ref(ref: str) -> bool:
     """判断镜像名是否已带镜像站 / 私有仓库前缀（Docker Hub 官方短名不算）。"""
     prefix = f"{config.PRESET_REGISTRY}/"

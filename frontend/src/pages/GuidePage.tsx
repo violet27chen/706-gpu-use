@@ -109,6 +109,7 @@ export function GuidePage({ onNavigate }: { onNavigate: (page: PageId) => void }
               <li>打开「实例管理」，点击「新建实例」并选择镜像。纯 CPU 任务可以跳过 GPU 规格。</li>
               <li>按任务需要选 GPU 型号和数量，设置租期。规格和单实例上限是申请参考，系统根据实际物理卡匹配，部分规格允许共享同一张卡。并发任务会竞争共享显存。</li>
               <li>实例进入「运行中」后，点击「终端」访问容器。需要外部 SSH 时，在「我的概览」展开「连接与配置」查看地址。启用了桌面的实例还提供「桌面」入口。</li>
+              <li>Web SSH 使用实例账号登录。Tab 补全、上下键查历史、Ctrl+C 中断命令。用 Ctrl+Shift+C 复制选中文字。</li>
             </ol>
             <p className="rounded-lg bg-canvas p-3.5"><strong className="text-fg">Windows 11 虚拟桌面</strong>使用 2 核 CPU、4 GB 内存和独立的 64 GB 系统盘。新建时设置桌面登录凭据，启动后从实例的「桌面」入口连接。在缺少 KVM 的服务器上，软件模拟安装和启动较慢。Windows 实例使用桌面操作，不分配本平台的 Linux vGPU 规格。</p>
             <Button variant="primary" onClick={() => onNavigate('instances')}>

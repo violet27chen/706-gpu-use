@@ -5,13 +5,12 @@ import stat as stat_module
 from typing import Any, Dict
 from urllib.parse import quote
 
-import paramiko
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 
-from .. import config, schemas
+from .. import config, instance_ssh, schemas
 from ..auth import get_current_user
 from ..database import get_db
 from ..models import Instance, InstanceCollaborator, User
@@ -49,27 +48,13 @@ def _normalize(path: str) -> str:
 
 
 def _connect(instance: Instance):
-    ssh = paramiko.SSHClient()
-    ssh.set_missing_host_key_policy(paramiko.AutoAddPolicy())
+    ssh = None
     try:
-        ssh.connect(
-            hostname=(instance.ip_address or "").strip() or config.SFTP_HOST,
-            port=config.INSTANCE_SSH_PORT if (instance.ip_address or "").strip() else instance.ssh_port,
-            username=instance.ssh_user or "root",
-            password=instance.ssh_password,
-            timeout=8,
-            banner_timeout=6,
-            auth_timeout=8,
-            allow_agent=False,
-            look_for_keys=False,
-        )
+        ssh = instance_ssh.connect(instance)
         sftp = ssh.open_sftp()
         return ssh, sftp
     except Exception as exc:
-        try:
-            ssh.close()
-        except Exception:
-            pass
+        _close(ssh, None)
         raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=f"SFTP 连接失败：{exc}")
 
 

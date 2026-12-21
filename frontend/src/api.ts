@@ -283,12 +283,6 @@ export const api = {
     request<Instance>(`/api/instances/${id}/${action}`, json('POST')),
   destroyInstance: (id: number) =>
     request<{ ok: boolean; preserved_dir: string }>(`/api/instances/${id}`, { method: 'DELETE' }),
-  shellComplete: (id: number, q: string, kind: 'cmd' | 'file' | 'dir') =>
-    request<{ suggestions: string[] }>(
-      `/api/instances/${id}/shell/complete?q=${encodeURIComponent(q)}&kind=${kind}`,
-      {},
-      { silent: true },
-    ),
   instanceLoss: (id: number, source = '', silent = true) =>
     request<import('./types').InstanceLossResponse>(
       `/api/instances/${id}/loss${source ? `?source=${encodeURIComponent(source)}` : ''}`,
