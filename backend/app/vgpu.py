@@ -354,12 +354,8 @@ def available_profiles(
         if mem_gb > max_phys_gb:
             continue
         is_full = mem_gb == max_phys_gb
-        model_name = primary_host_name if is_full else profile["model_name"]
-        label = (
-            f"{primary_host_name.replace('NVIDIA GeForce ', '').replace('NVIDIA ', '')} ({mem_gb}GB)"
-            if is_full
-            else profile["label"]
-        )
+        model_name = profile["model_name"]
+        label = profile["label"]
         # 仅统计运行中/初始化中实例占用，确保不超售、每张已分配显存均有物理兜底不 OOM
         max_for_instance = sum(
             1 for s in state.values() if not s["exclusive"] and s["free_gb"] >= mem_gb
@@ -371,11 +367,7 @@ def available_profiles(
             {
                 "id": profile["id"],
                 "label": label,
-                "short_name": (
-                    primary_host_name.replace("NVIDIA GeForce ", "").replace("NVIDIA ", "")
-                    if is_full
-                    else profile["short_name"]
-                ),
+                "short_name": profile["short_name"],
                 "model_name": model_name,
                 "memory_gb": mem_gb,
                 "memory_mb": int(profile["memory_mb"]),
@@ -429,7 +421,7 @@ def plan_vgpu_allocations(
                 detail=f"所选规格 {profile['label']} 超过宿主机单卡最大显存（{max_phys_gb} GB）",
             )
         is_full = mem_gb == max_phys_gb
-        model_name = primary_host_name if is_full else profile["model_name"]
+        model_name = profile["model_name"]
         for _ in range(cnt):
             wanted.append(
                 {

@@ -453,11 +453,11 @@ function ProfileStockCard({
             avail > 0 ? 'bg-ok/10 text-ok' : 'bg-raised text-faint'
           }`}
         >
-          {avail > 0 ? `可开 ${avail} 张` : '暂无余量'}
+          {avail > 0 ? `剩余 ${avail} 张` : '暂无余量'}
         </span>
       </div>
       <div className="mt-3 flex items-center justify-between border-t border-line pt-2.5 text-[11px] text-muted">
-        <span>单实例最多 {profile.max_count_for_instance} 张</span>
+        <span>单实例最多配 {profile.max_count_for_instance} 张</span>
         {avail > 0 && (
           <button
             type="button"

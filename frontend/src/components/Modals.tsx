@@ -250,7 +250,7 @@ function VgpuModelPicker({
       <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-muted">
         <span>
           {maxCardsPerInstance > 0
-            ? `当前单实例最多可选 ${maxCardsPerInstance} 张 · 显存独立保障（仅运行中实例占用）`
+            ? `本实例最多配 ${maxCardsPerInstance} 张卡 · 多实例可继续使用下方剩余库存（需更大单卡显存请直接选高显存型号）`
             : '当前所有显卡均被运行中实例占用，停止闲置实例后可立即释放'}
         </span>
         {selectedTotalCount > 0 && (
@@ -286,7 +286,7 @@ function VgpuModelPicker({
                   </div>
                   <div className="mt-0.5 text-[10px] text-faint">
                     {totalAvail > 0
-                      ? `单实例最多 ${maxForInstance} 张 · 当前可开 ${totalAvail} 张`
+                      ? `剩余库存 ${totalAvail} 张 · 本实例限选 ${maxForInstance} 张`
                       : '当前暂无余量'}
                   </div>
                 </div>
