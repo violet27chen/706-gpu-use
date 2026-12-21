@@ -348,6 +348,7 @@ def _provision_instance(instance_id: int) -> None:
                 gpu_allocations=list(instance.gpu_allocations or []),
                 replaces=old_container.id if old_container is not None else "",
                 preserved_mounts=old_container.attrs.get("Mounts") if old_container is not None and not new_base_image else None,
+                service_key=docker_client.service_instance_key(instance),
             )
             report(42, "启动容器")
             container.start()
@@ -369,6 +370,7 @@ def _provision_instance(instance_id: int) -> None:
             if old_container is not None and not config.is_windows_image(instance.image):
                 if not docker_client.apply_container_login(container, instance.ssh_user, instance.ssh_password):
                     raise RuntimeError("新容器的 SSH 登录信息未生效")
+            docker_client.ensure_instance_services(container, instance)
             db.expire_all()
             current = db.get(Instance, instance_id)
             if current is None:
@@ -496,6 +498,7 @@ def _resume_instance(instance_id: int, action: str) -> None:
                     docker_client.ensure_desktop_ui(container)
                 # 容器停止期间编辑过的 SSH 用户名 / 密码在这里落到容器内
                 docker_client.apply_container_login(container, instance.ssh_user or "root", instance.ssh_password)
+            docker_client.ensure_instance_services(container, instance)
             db.expire_all()
             current = db.get(Instance, instance_id)
             if current is None:

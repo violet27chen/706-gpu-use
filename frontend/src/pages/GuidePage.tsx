@@ -112,6 +112,12 @@ export function GuidePage({ onNavigate }: { onNavigate: (page: PageId) => void }
               <li>Web SSH 使用实例账号登录。Tab 补全、上下键查历史、Ctrl+C 中断命令。用 Ctrl+Shift+C 复制选中文字。</li>
               <li>重启和调整实例资源会保留容器内的文件与已安装软件。更换基础镜像后，可从「我的镜像」找到旧环境快照。</li>
             </ol>
+            <div className="space-y-2 rounded-lg border border-line bg-canvas p-3.5">
+              <h3 className="font-semibold text-fg">服务开机自启</h3>
+              <p>在实例终端注册启动脚本。让服务在前台运行，实例启动时会用 SSH 登录账号运行它。</p>
+              <pre className="mono overflow-x-auto rounded-md bg-raised p-2.5 text-xs">{'cd /data\n706-service enable myapp -- bash /data/start.sh\n706-service start myapp\n706-service logs myapp'}</pre>
+              <p><code className="mono">706-service status</code> 查看状态。用 <code className="mono">stop</code> 停止进程，用 <code className="mono">disable</code> 取消自启。</p>
+            </div>
             <Button variant="primary" onClick={() => onNavigate('instances')}>
               前往实例管理 <ArrowRight aria-hidden="true" size={14} />
             </Button>

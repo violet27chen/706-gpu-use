@@ -122,6 +122,9 @@ def _check_instances(db: Session, gpu_map: Dict[int, Dict[str, Any]]) -> None:
             changed = True
             continue
 
+        if c_status == "running":
+            docker_client.ensure_instance_services(container, inst)
+
         # 空闲 GPU 检测（仅对挂载了 GPU 的运行中实例）
         gids = inst.gpu_ids or []
         if gids and gpu_map:

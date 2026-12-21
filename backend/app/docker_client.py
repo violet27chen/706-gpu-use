@@ -34,6 +34,7 @@ LABEL_REPLACES = "workshop706.replaces"
 _client: Optional[docker.DockerClient] = None
 _image_locks: Dict[str, threading.Lock] = {}
 _image_locks_guard = threading.Lock()
+_services_ready: Dict[int, Tuple[str, str, str]] = {}
 log = logging.getLogger("workshop706")
 
 # Docker API 读超时：创建带多张 GPU 的容器、commit 大镜像、拉取镜像层时，
@@ -168,6 +169,30 @@ def ensure_lan_network():
         raise RuntimeError(f"创建实例网络 {config.INSTANCE_NETWORK} 失败：{exc}") from exc
 
 
+SERVICE_MANAGER_INSTALL = r"""
+install_706_service() {
+  mkdir -p /usr/local/bin /etc || return 1
+  service_id_tmp=$(mktemp /etc/.706-service-id.XXXXXX) || return 1
+  service_bin_tmp=$(mktemp /usr/local/bin/.706-service.XXXXXX) || { rm -f "$service_id_tmp"; return 1; }
+  if ! cat > "$service_bin_tmp" <<'__706_SERVICE_MANAGER_EOF__'
+__706_SERVICE_MANAGER_SOURCE__
+__706_SERVICE_MANAGER_EOF__
+  then
+    rm -f "$service_bin_tmp" "$service_id_tmp"
+    return 1
+  fi
+  if printf '%s\n' "$1" > "$service_id_tmp" &&
+     chmod 755 "$service_bin_tmp" && chmod 644 "$service_id_tmp" &&
+     mv -f "$service_id_tmp" /etc/706-service-id &&
+     mv -f "$service_bin_tmp" /usr/local/bin/706-service; then
+    return 0
+  fi
+  rm -f "$service_bin_tmp" "$service_id_tmp"
+  return 1
+}
+""".replace("__706_SERVICE_MANAGER_SOURCE__", Path(__file__).with_name("instance_service.sh").read_text(encoding="utf-8").rstrip())
+
+
 INIT_SCRIPT = r"""#!/bin/sh
 export DEBIAN_FRONTEND=noninteractive
 LOG=/var/log/706-init.log
@@ -179,6 +204,7 @@ mkdir -p /run/sshd /var/run/sshd /var/log
 echo "0|启动容器" > "$PROGRESS"
 log() { echo "[706-init] $*" >> "$LOG"; }
 set_progress() { echo "$1|$2" > "$PROGRESS"; log "progress $1% $2"; }
+__706_SERVICE_MANAGER_INSTALL__
 proc_alive() {
   ps -eo stat=,comm= 2>/dev/null | awk -v c="$1" '$1 !~ /^Z/ && $2 == c {f=1} END {exit !f}'
 }
@@ -641,6 +667,17 @@ if [ "$DESKTOP_ENABLED" = "1" ]; then
 fi
 
 if [ "$SSH_OK" = "1" ] && { [ "$DESKTOP_ENABLED" != "1" ] || [ "$DESKTOP_OK" = "1" ]; }; then
+  if [ "$NO_KEEPALIVE" != "1" ] && [ -n "$SERVICE_INSTANCE_ID" ]; then
+    if install_706_service "$SERVICE_INSTANCE_ID"; then
+      if [ "$SSH_USER" = "root" ]; then
+        /usr/local/bin/706-service boot >>"$LOG" 2>&1 || log "service startup failed"
+      elif command -v runuser >/dev/null 2>&1; then
+        runuser -u "$SSH_USER" -- /usr/local/bin/706-service boot >>"$LOG" 2>&1 || log "service startup failed"
+      fi
+    else
+      log "service manager installation failed"
+    fi
+  fi
   echo "ok" > "$STATUS"
   set_progress 100 "就绪"
   log "ready (sshd=ok desktop=${DESKTOP_ENABLED}/ok)"
@@ -652,7 +689,9 @@ else
   log "sshd NOT ready"
 fi
 [ "$NO_KEEPALIVE" = "1" ] || exec tail -f /dev/null
-""".replace("__706_INSTALL_RPM_SSH__", Path(__file__).with_name("install_rpm_ssh.sh").read_text(encoding="utf-8"))
+""".replace(
+    "__706_INSTALL_RPM_SSH__", Path(__file__).with_name("install_rpm_ssh.sh").read_text(encoding="utf-8")
+).replace("__706_SERVICE_MANAGER_INSTALL__", SERVICE_MANAGER_INSTALL)
 
 
 def _container_started_epoch(container) -> Optional[float]:
@@ -877,6 +916,36 @@ def ensure_desktop_ui(container) -> None:
         container.exec_run(["/bin/sh", "-c", script])
     except (DockerException, APIError, OSError):
         pass
+
+
+def service_instance_key(instance: Instance) -> str:
+    return f"{instance.id}-{instance.created_at:%Y%m%d%H%M%S%f}"
+
+
+def ensure_instance_services(container, instance: Instance) -> None:
+    """Give existing Linux containers the same service startup as newly created containers."""
+    if config.is_windows_image(instance.image):
+        return
+    username = instance.ssh_user or "root"
+    key = (container.id, container.attrs.get("State", {}).get("StartedAt", ""), username)
+    if _services_ready.get(instance.id) == key:
+        return
+
+    try:
+        install = container.exec_run(
+            ["/bin/sh", "-c", SERVICE_MANAGER_INSTALL + '\ninstall_706_service "$1"', "706-service", service_instance_key(instance)],
+            user="root",
+        )
+        if install.exit_code != 0:
+            log.warning("实例 #%s 安装服务管理命令失败", instance.id)
+            return
+        boot = container.exec_run(["/usr/local/bin/706-service", "boot"], user=username)
+        if boot.exit_code != 0:
+            log.warning("实例 #%s 服务启动检查失败", instance.id)
+            return
+        _services_ready[instance.id] = key
+    except (DockerException, OSError):
+        log.warning("实例 #%s 服务启动暂不可用", instance.id)
 
 
 def _is_mirror_ref(ref: str) -> bool:
@@ -1162,6 +1231,7 @@ def create_container(
     gpu_allocations: Optional[List[Dict[str, Any]]] = None,
     replaces: str = "",
     preserved_mounts: Optional[List[Dict]] = None,
+    service_key: str = "",
 ) -> Container:
     if not ip_address:
         raise RuntimeError("实例缺少内网 IP，无法创建容器")
@@ -1192,6 +1262,7 @@ def create_container(
         "SSH_USER": ssh_user or "root",
         "SSH_PASSWORD": ssh_password,
         "LOGIN_INSTANCE_ID": str(instance_id),
+        "SERVICE_INSTANCE_ID": service_key,
         "DESKTOP_ENABLED": "1" if desktop_enabled else "0",
         "DESKTOP_PORT": str(config.INSTANCE_DESKTOP_PORT),
         "VGPU_SPECS": "",
@@ -1245,6 +1316,7 @@ def create_container(
         "working_dir": "/",
         "shm_size": f"{_default_shm_gb(gpu_ids, shm_size_gb)}g",
         "ulimits": _build_ulimits(),
+        "init": not windows,
         "restart_policy": {"Name": "unless-stopped"},
         "detach": True,
     }
