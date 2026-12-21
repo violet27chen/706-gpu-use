@@ -16,13 +16,13 @@
 
 ## 核心特性
 
-- **多型号 GPU 按需分配与显存隔离（`lib706vgpu.so`）**：
+- **多规格 GPU 分配与显存限额（`lib706vgpu.so`）**
   - 支持按显卡型号与数量申请（24GB 宿主机自动提供 4GB `GTX 1650`、6GB `RTX 3050`、8GB `RTX 4060` / `RTX 3070` / `RTX 5060`、10GB `RTX 3080`、12GB `RTX 3060` / `RTX 4070` / `RTX 5070`、16GB `RTX 4060 Ti` / `RTX 4080` / `RTX 5060 Ti` / `RTX 5070 Ti` / `RTX 5080` / `Tesla T4`、20GB `RTX A4500`、24GB `RTX 3090` / `RTX 4090 D` / `L4`；大显存宿主机自动扩展至 32GB `RTX 5090`、48GB `RTX 6000 Ada`、80GB `A100` / `H100`），支持同实例多型号混选；
-  - **弹性共享与负载均衡调度**：全平台不限总实例数与总张数，单实例随时最高可选满宿主机物理卡数；调度器优先分配给剩余显存充裕、当前负载最轻的物理卡，并允许跨实例共享复用（个人 GPU 配额默认不限制）；
-  - **容器内 NVML / CUDA 拦截库**：内置编译好的 `lib706vgpu.so`，通过 `/etc/ld.so.preload` + `dlsym` 钩子 + `/etc/706-vgpu.conf` 兜底，兼容现代 NVIDIA 驱动（如 550/570/620+），让容器内 `nvidia-smi`、`pynvml`、PyTorch、vLLM、Ollama 准确显示分配的显卡型号、显存上限与容器级已用显存。
-- **角色分级概览与隔离**：
-  - **管理员**拥有「系统概览」物理主机监控（CPU、内存、磁盘、负载、各物理卡温度/利用率/历史曲线与超阈值告警），并可一键切换查看「我的实例」；
-  - **普通成员**默认进入「我的概览」，聚焦个人/共创实例、配额状态与各型号 GPU 当前可开张数，不暴露宿主机硬件监控与底层映射信息。
+  - **弹性共享调度**。每个实例至多分配宿主机物理卡总数，同一实例的多张 GPU 分配在不同的物理卡上。调度优先选择剩余分配额度充足的卡，额度不足时允许跨实例超卖。实际分配受卡型容量、用户配额和 IP 池约束。
+  - **容器内 NVML / CUDA 拦截库**。`lib706vgpu.so` 通过预加载拦截相关接口，报告分配的型号与显存限额。显存限额在用户态生效。同一物理卡上的进程仍会竞争物理显存，规格库存数字用于容量参考。
+- **角色分级概览**
+  - **管理员**在「系统概览」查看 Docker 状态、主机运行时间、CPU、内存、磁盘和负载。物理 GPU 卡片默认展示利用率、温度、功耗和显存用量，可展开查看趋势、占用实例和进程，也可展开告警查看详情。通过「我的实例」切换到个人视图。
+  - **普通成员**在「我的概览」查看实例与配额。个人和共创实例按状态排列，运行中的实例可直接打开终端或已启用的桌面。SSH、镜像、资源配置和 GPU 规格列表按需展开，临期和到期实例在页首提醒。管理员的「我的实例」使用同一视图。
 - **独立内网 IP 实例（ipvlan L2）**：每个实例从局域网 IP 池分配独立 IP，SSH 固定 `22` 端口、Web VNC 固定 `6080` 端口，无需宿主机端口映射；平台自动创建宿主机 `ipvl706` shim 接口与 `/32` 路由，实现宿主机与实例互通。
 - **多系统基础与 GNOME 桌面镜像**：内置 Ubuntu 22.04/24.04、CentOS 7、Rocky Linux 9（CentOS 9 兼容）、PyTorch、TensorFlow、Transformers、CUDA、vLLM、Ollama 及 YOLO 全系列预设镜像；Ubuntu 22.04/24.04、CentOS 7、Rocky Linux 9 均支持一键切换为预装 GNOME + noVNC 的桌面镜像。
 - **实例共创与零停机转移**：
@@ -48,7 +48,7 @@
 | --- | --- | --- |
 | `/login` | 登录页 | 账号登录，支持登录后回跳原访问路径 |
 | `/register` | 自助注册页 | `ALLOW_REGISTRATION=true` 时开放 |
-| `/dashboard` | 系统概览 / 我的概览 | 管理员查看主机监控与告警（可切「我的实例」）；普通成员查看个人实例与各型号 GPU 可开库存 |
+| `/dashboard` | 系统概览 / 我的概览 | 管理员查看主机资源和 GPU 实时指标，可展开趋势、占用详情和告警。普通成员查看个人实例、配额和 GPU 规格。 |
 | `/instances` | 实例管理（全部） | 查看全部实例、按型号创建实例、右键菜单、待审批共创条 |
 | `/instances/mine` | 实例管理（我的与共创） | 仅显示本人拥有或参与共创的实例 |
 | `/instances/others` | 实例管理（其他成员） | 查看其他成员实例，可一键申请共创 |
@@ -85,7 +85,7 @@
 │       ├── schemas.py         # Pydantic 请求与响应模型
 │       ├── auth.py            # bcrypt + JWT + 角色权限依赖
 │       ├── gpu.py             # nvidia-smi 实时采集
-│       ├── vgpu.py            # 显卡型号目录、不超卖装箱调度、拦截库同步与环境变量构建
+│       ├── vgpu.py            # GPU 规格目录、弹性共享调度、拦截库同步与环境变量构建
 │       ├── monitor.py         # GPU 历史采集、OOM 检测与空闲回收后台线程
 │       ├── sftp_server.py     # 内置 SFTP 文件传输服务
 │       ├── docker_client.py   # GPU 挂载、lib706vgpu.so 注入、ipvlan 网络、初始化脚本与对账
@@ -159,7 +159,7 @@ bash deploy/preflight.sh
 docker compose up -d --build
 ```
 
-启动后访问 `http://<服务器IP>`（默认管理员 `admin` / `admin706`，请首次登录后在「账户设置」修改密码）。控制台启动时会自动将内置 `lib706vgpu.so` 同步到 `/data/gpu_users/.706_vgpu/lib706vgpu.so` 供所有新创建的 GPU 实例只读挂载。
+启动后访问 `http://<服务器IP>`。如果修改了 `API_PORT`，在访问地址中加上该端口。首次启动前，在 `.env` 中设置独立的管理员强密码和随机 `JWT_SECRET`。控制台启动时会自动将内置 `lib706vgpu.so` 同步到 `/data/gpu_users/.706_vgpu/lib706vgpu.so`，供新建 GPU 实例只读挂载。
 
 ---
 
@@ -221,7 +221,7 @@ PRESET_REGISTRY=docker.m.daocloud.io sh deploy/desktop/build.sh centos7 rocky9
 | `PRESET_REGISTRY` | `docker.m.daocloud.io` | 预设镜像主镜像站 |
 | `IMAGE_PULL_MIRRORS` | 内置国内多站 | 主站失败时的回退镜像站列表（逗号分隔） |
 | `ALLOW_REGISTRATION` | `true` | 是否开放登录页自助注册 |
-| `REGISTER_MAX_INSTANCES` | `0` | 自助注册用户默认最大实例数（`0` 表示不限制） |
+| `REGISTER_MAX_INSTANCES` | Compose 默认 `3` | 自助注册用户默认最大实例数（`0` 表示不限制） |
 
 ---
 
@@ -238,8 +238,11 @@ cd frontend && npm install && npm run dev
 docker compose ps
 docker compose logs -f compute
 
-# 重启平台（修改 .env 后）
-docker compose restart compute
+# 修改 .env 后应用配置
+docker compose up -d compute
+
+# 更新源码后重新构建并应用
+docker compose up -d --build compute
 
 # 备份数据库（每次启动也会自动备份到 data/backups/）
 cp ./data/pool.db ./data/pool.db.bak
@@ -253,6 +256,6 @@ docker ps -a --filter label=workshop706.managed=true
 ## 注意事项
 
 - 平台使用 `network_mode: host`，直接监听宿主机 `API_PORT`；实例容器通过 ipvlan L2 拥有独立局域网 IP，SSH（`22`）与 noVNC（`6080`）直接由实例 IP 提供服务，请在路由器/DHCP 服务器上预留实例 IP 池与 shim 地址。
-- 宿主机持久化目录 `/data/gpu_users/<用户名>/<实例名>` 挂载到容器 `/data`；销毁实例只删除容器、保留数据目录（到期超过 14 天未续期的自动回收除外）。
+- 宿主机实例数据目录通常为 `/data/gpu_users/<用户名>/<实例名>`，默认挂载到容器 `/data`。手动销毁会删除容器并清理实例数据目录，操作前请导出需要保留的文件。租期到期时会先停机，默认保留 14 天供续期恢复，超过保留期后自动清理。
 - 若通过 `docker cp` 热更新 `backend/vgpu/libvgpu.c` 而未重跑 `docker compose up -d --build`，需在控制台容器内重新执行 `gcc -shared -fPIC -O2 -Wall -o /app/vgpu/lib706vgpu.so /app/vgpu/libvgpu.c -ldl` 并重启控制台以自动同步到 `/data/gpu_users/.706_vgpu/lib706vgpu.so`。
 - 若宿主机 NVIDIA 驱动的 `libnvidia-ml.so.1` 不在 `/usr/lib/x86_64-linux-gnu/`，请同步调整 `docker-compose.yml` 的挂载路径。

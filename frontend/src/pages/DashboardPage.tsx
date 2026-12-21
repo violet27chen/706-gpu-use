@@ -1,12 +1,12 @@
-import { useEffect, useState } from 'react'
-import { AlertTriangle, ArrowRight, CheckCircle2, Cpu, Monitor, Terminal } from 'lucide-react'
+import { useEffect, useState, type ReactNode } from 'react'
+import { AlertTriangle, ArrowRight, ChevronDown, Monitor, Terminal } from 'lucide-react'
 import type { Gpu, GpuHistorySample, GpuResponse, Instance, SystemAlert, User, VgpuProfile } from '../types'
 import { api } from '../api'
 import { NvidiaLogo } from '../components/NvidiaLogo'
 import { PageHeader, UserAvatar } from '../components/ui'
 
 const GIB = 1024 ** 3
-const fmtBytes = (value: number) => `${(value / GIB).toFixed(1)} GB`
+const formatGiB = (bytes: number) => (bytes / GIB).toFixed(1)
 
 function formatUptime(seconds: number): string {
   const total = Math.max(0, Math.floor(seconds))
@@ -31,15 +31,25 @@ function formatCountdown(seconds?: number | null): string {
 
 function Stat({ label, value, sub }: { label: string; value: string; sub?: string }) {
   return (
-    <div className="min-w-0 bg-panel px-4 py-3.5">
-      <div className="truncate text-[12px] text-muted">{label}</div>
-      <div className="mono mt-1.5 text-[18px] font-semibold leading-none text-fg sm:text-[20px]">{value}</div>
-      {sub && <div className="mt-1 truncate text-[11px] text-faint">{sub}</div>}
+    <div className="min-w-0 bg-panel px-3 py-4 sm:p-5">
+      <dt className="text-xs font-medium text-muted sm:text-sm">{label}</dt>
+      <dd className="mono mt-2 text-base font-semibold leading-tight text-fg sm:text-2xl">{value}</dd>
+      {sub && <dd className="mt-1.5 text-xs leading-relaxed text-muted">{sub}</dd>}
     </div>
   )
 }
 
-function MetricCard({
+function MetricBar({ percent, level = '' }: { percent: number; level?: SystemAlert['level'] | '' }) {
+  const width = Number.isFinite(percent) ? Math.max(0, Math.min(100, percent)) : 0
+  const color = level === 'critical' ? 'bg-danger' : level === 'warning' ? 'bg-warn' : 'bg-accent'
+  return (
+    <div aria-hidden="true" className="h-1.5 overflow-hidden rounded-full bg-raised">
+      <div className={`h-full rounded-full transition-[width] duration-300 ${color}`} style={{ width: `${width}%` }} />
+    </div>
+  )
+}
+
+function HostMetric({
   label,
   value,
   percent,
@@ -48,46 +58,27 @@ function MetricCard({
 }: {
   label: string
   value: string
-  percent?: number
-  detail: string
-  level?: 'warning' | 'critical' | ''
+  percent: number
+  detail: ReactNode
+  level?: SystemAlert['level'] | ''
 }) {
-  const clamped = Math.max(0, Math.min(100, Number.isFinite(percent ?? 0) ? (percent ?? 0) : 0))
-  const barClass =
-    level === 'critical' ? 'bg-danger' : level === 'warning' ? 'bg-warn' : 'bg-accent'
   return (
-    <div
-      className={`min-w-0 rounded-xl border bg-panel p-4 shadow-card ${
-        level === 'critical' ? 'border-danger/50' : level === 'warning' ? 'border-warn/50' : 'border-line'
-      }`}
-    >
-      <div className="flex items-center justify-between gap-2">
-        <span className="truncate text-[12px] font-medium text-muted">{label}</span>
+    <div className="min-w-0 bg-panel p-4 sm:p-5">
+      <dt className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-sm font-medium text-muted">
+        {label}
         {level && (
-          <span
-            className={`shrink-0 rounded-full px-2 py-0.5 text-[10.5px] font-medium ${
-              level === 'critical' ? 'bg-danger/10 text-danger' : 'bg-warn/10 text-warn'
-            }`}
-          >
+          <span className={`text-xs ${level === 'critical' ? 'text-danger' : 'text-warn'}`}>
             {level === 'critical' ? '严重' : '预警'}
           </span>
         )}
-      </div>
-
-      <div className="mono mt-2.5 text-[22px] font-semibold leading-none text-fg sm:text-[24px]">{value}</div>
-
-      {percent !== undefined && (
-        <div className="mt-3 h-1.5 w-full overflow-hidden rounded-full bg-raised">
-          <div
-            className={`h-full rounded-full transition-[width] duration-300 ${barClass}`}
-            style={{ width: `${clamped}%` }}
-          />
-        </div>
-      )}
-
-      <div className="mt-2.5 truncate text-[11.5px] text-faint" title={detail}>
-        {detail}
-      </div>
+      </dt>
+      <dd className="mono mb-3 mt-2 text-[clamp(1.375rem,2vw,1.75rem)] font-semibold leading-none text-fg">
+        {value}
+      </dd>
+      <dd>
+        <MetricBar percent={percent} level={level} />
+          <p className="mt-3 flex flex-wrap gap-x-2 text-xs leading-relaxed text-muted">{detail}</p>
+      </dd>
     </div>
   )
 }
@@ -95,27 +86,15 @@ function MetricCard({
 function AlertRow({ alert }: { alert: SystemAlert }) {
   const critical = alert.level === 'critical'
   return (
-    <div
-      className={`flex items-start gap-2.5 rounded-lg border bg-raised px-3.5 py-2.5 ${
-        critical ? 'border-danger' : 'border-warn'
-      }`}
-    >
-      <AlertTriangle
-        size={15}
-        className={`mt-0.5 shrink-0 ${critical ? 'text-danger' : 'text-warn'}`}
-      />
-      <div className="min-w-0">
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="text-[12px] text-fg">{alert.title}</span>
-          <span
-            className={`mono text-[9px] tracking-[0.08em] ${critical ? 'text-danger' : 'text-warn'}`}
-          >
-            {critical ? '严重' : '预警'}
-          </span>
-        </div>
-        <div className="mt-0.5 break-words text-[11px] text-muted">{alert.message}</div>
+    <li className="py-3">
+      <div className="flex flex-wrap items-center gap-2 text-sm">
+        <span className={`text-xs font-medium ${critical ? 'text-danger' : 'text-warn'}`}>
+          {critical ? '严重' : '预警'}
+        </span>
+        <span className="font-medium text-fg">{alert.title}</span>
       </div>
-    </div>
+      <p className="mt-1 break-words text-xs leading-relaxed text-muted">{alert.message}</p>
+    </li>
   )
 }
 
@@ -129,7 +108,7 @@ function GpuSparkline({
   const points = history
     .map((sample) => sample.gpus.find((g) => g.index === gpuIndex))
     .filter((v): v is NonNullable<typeof v> => Boolean(v))
-  if (points.length < 2) return null
+  if (points.length < 2) return <p className="text-xs text-muted">趋势数据不足</p>
 
   const w = 220
   const h = 44
@@ -143,15 +122,15 @@ function GpuSparkline({
       .join(' ')
 
   return (
-    <div className="mt-3 rounded-lg border border-line bg-canvas px-2.5 py-2">
-      <div className="mb-1 flex items-center justify-between text-[9px] text-faint">
-        <span className="mono">近 {Math.max(1, Math.round((points.length * 15) / 60))} 分钟趋势</span>
-        <span className="mono flex items-center gap-2">
-          <span className="text-accent">■ 利用率</span>
-          <span className="text-ok">■ 显存</span>
+    <div className="rounded-lg bg-canvas px-3 py-2.5">
+      <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-xs text-muted">
+        <span>近 {Math.max(1, Math.round((points.length * 15) / 60))} 分钟趋势</span>
+        <span className="flex items-center gap-3">
+          <span className="text-accent">利用率</span>
+          <span className="text-ok">显存</span>
         </span>
       </div>
-      <svg viewBox={`0 0 ${w} ${h}`} className="h-[44px] w-full overflow-visible">
+      <svg role="img" aria-label="GPU 利用率和显存使用率趋势" viewBox={`0 0 ${w} ${h}`} className="h-12 w-full overflow-visible">
         <path d={toPath(points.map((p) => p.memory_percent))} fill="none" stroke="currentColor" strokeWidth="1.5" className="text-ok opacity-75" />
         <path d={toPath(points.map((p) => p.utilization))} fill="none" stroke="currentColor" strokeWidth="1.8" className="text-accent" />
       </svg>
@@ -170,134 +149,105 @@ function GpuCard({
 }) {
   const usedGiB = (gpu.memory_used / 1024).toFixed(1)
   const totalGiB = (gpu.memory_total / 1024).toFixed(1)
-  const percent = gpu.memory_total > 0 ? Math.min(100, (gpu.memory_used / gpu.memory_total) * 100) : 0
-  const tempAlert = alerts.find((item) => item.key === `gpu-temp-${gpu.index}`)
-  const memAlert = alerts.find((item) => item.key === `gpu-mem-${gpu.index}`)
+  const percent = gpu.memory_total > 0 ? (gpu.memory_used / gpu.memory_total) * 100 : 0
+  const tempLevel = alerts.find((item) => item.key === `gpu-temp-${gpu.index}`)?.level
+  const memLevel = alerts.find((item) => item.key === `gpu-mem-${gpu.index}`)?.level
   const processes = gpu.processes ?? []
+  const allocationLabel = gpu.shared_only ? '共享中' : gpu.occupied ? '独占中' : '未分配'
+  const allocationColor = gpu.shared_only ? 'text-ok' : gpu.occupied ? 'text-accent' : 'text-muted'
+  const temperatureColor = tempLevel === 'critical' ? 'text-danger' : tempLevel === 'warning' ? 'text-warn' : 'text-fg'
 
   return (
-    <div className="min-w-0 rounded-xl border border-line bg-panel p-4 shadow-card">
-      <div className="flex items-center justify-between gap-2">
-        <div className="flex items-center gap-2">
-          <span className="mono rounded-md bg-accent-soft px-2 py-0.5 text-[11.5px] font-semibold text-accent">
-            GPU {String(gpu.index).padStart(2, '0')}
-          </span>
-          {gpu.pstate && <span className="mono text-[11px] text-faint">{gpu.pstate}</span>}
+    <article className="min-w-0 self-start rounded-xl border border-line bg-panel p-4 shadow-card sm:p-5">
+      <header className="flex flex-wrap items-start justify-between gap-x-3 gap-y-2">
+        <div className="min-w-0 flex-1 basis-44">
+          <h3 className="flex items-start gap-2 text-sm font-semibold leading-5 text-fg">
+            <span aria-hidden="true" className="mt-0.5 shrink-0"><NvidiaLogo size={16} /></span>
+            <span className="min-w-0 break-words">{gpu.name}</span>
+          </h3>
+          <p className="mono mt-1 pl-6 text-xs text-muted">
+            GPU {String(gpu.index).padStart(2, '0')}{gpu.pstate && ` · ${gpu.pstate}`}
+          </p>
         </div>
-        <span
-          className={`rounded-full px-2.5 py-0.5 text-[11px] font-medium ${
-            gpu.shared_only
-              ? 'bg-ok/10 text-ok'
-              : gpu.occupied
-                ? 'bg-accent-soft text-accent'
-                : 'bg-raised text-faint'
-          }`}
-        >
-          {gpu.shared_only ? '共享中' : gpu.occupied ? '独占中' : '空闲'}
+        <span className={`flex shrink-0 items-center gap-1.5 text-xs font-medium ${allocationColor}`}>
+          <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-current" />
+          {allocationLabel}
         </span>
-      </div>
+      </header>
 
-      <div className="mt-2 flex items-center gap-1.5 text-[13.5px] font-medium text-fg" title={gpu.name}>
-        <NvidiaLogo size={16} />
-        <span className="truncate">{gpu.name}</span>
-      </div>
-
-      <div className="mt-4 flex items-baseline justify-between gap-2">
-        <span className="text-[12px] text-muted">显存使用</span>
-        <span className="mono text-[12px] font-medium text-fg">
-          {usedGiB} / {totalGiB} GiB
-        </span>
-      </div>
-      <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-raised">
-        <div
-          className={`h-full rounded-full ${
-            memAlert?.level === 'critical'
-              ? 'bg-danger'
-              : memAlert?.level === 'warning'
-                ? 'bg-warn'
-                : 'bg-accent'
-          }`}
-          style={{ width: `${percent}%` }}
-        />
-      </div>
-
-      <div className="mt-3.5 grid grid-cols-3 gap-2">
-        <div className="rounded-lg bg-raised px-2.5 py-2">
-          <div className="text-[11px] text-muted">利用率</div>
-          <div className="mono mt-1 text-[14px] font-semibold text-fg">{gpu.utilization}%</div>
+      <dl className="mt-5 grid grid-cols-3 gap-x-2 gap-y-4">
+        <div>
+          <dt className="text-xs text-muted">利用率</dt>
+          <dd className="mono mt-1 text-lg font-semibold leading-tight text-fg">{gpu.utilization}%</dd>
         </div>
-        <div className="rounded-lg bg-raised px-2.5 py-2">
-          <div className="text-[11px] text-muted">温度</div>
-          <div
-            className={`mono mt-1 text-[14px] font-semibold ${
-              tempAlert?.level === 'critical'
-                ? 'text-danger'
-                : tempAlert?.level === 'warning'
-                  ? 'text-warn'
-                  : 'text-fg'
-            }`}
-          >
-            {gpu.temperature}°C
-          </div>
+        <div>
+          <dt className="text-xs text-muted">温度</dt>
+          <dd className={`mono mt-1 text-lg font-semibold leading-tight ${temperatureColor}`}>{gpu.temperature}°C</dd>
         </div>
-        <div className="rounded-lg bg-raised px-2.5 py-2">
-          <div className="text-[11px] text-muted">功耗</div>
-          <div className="mono mt-1 text-[14px] font-semibold text-fg">
+        <div>
+          <dt className="text-xs text-muted">功耗</dt>
+          <dd className="mono mt-1 text-lg font-semibold leading-tight text-fg">
             {gpu.power_draw ? `${Math.round(gpu.power_draw)}W` : '—'}
-          </div>
+          </dd>
         </div>
-      </div>
-
-      <GpuSparkline gpuIndex={gpu.index} history={history} />
-
-      {processes.length > 0 && (
-        <div className="mt-3 rounded-lg border border-line bg-canvas px-2.5 py-2">
-          <div className="mono mb-1 text-[9px] text-faint">活跃进程 ({processes.length})</div>
-          <div className="space-y-1">
-            {processes.slice(0, 4).map((proc) => (
-              <div key={proc.pid} className="mono flex items-center justify-between gap-2 text-[10px]">
-                <span className="truncate text-fg" title={proc.full_name || proc.name}>
-                  {proc.name} <span className="text-faint">#{proc.pid}</span>
-                </span>
-                <span className="shrink-0 text-accent">{proc.memory_used} MiB</span>
-              </div>
-            ))}
-          </div>
+        <div className="col-span-3 grid grid-cols-[auto_1fr] items-baseline gap-x-2 gap-y-2 text-xs">
+          <dt className="text-muted">显存使用</dt>
+          <dd className="mono text-right font-medium text-fg">
+            {usedGiB} / {totalGiB} GiB
+          </dd>
+          <dd className="col-span-2"><MetricBar percent={percent} level={memLevel} /></dd>
         </div>
-      )}
+      </dl>
 
-      <div className="mt-3 border-t border-line pt-2.5 text-[10px]">
-        <span className="text-muted">占用&nbsp;</span>
-        {gpu.occupants.length > 0 ? (
-          <div className="mt-1 space-y-1">
-            {gpu.occupants.map((occ, idx) => {
-              const displayOwner = occ.display_name || occ.username
-              return (
-                <div key={idx} className="mono flex flex-wrap items-center gap-1.5 text-fg">
-                  {displayOwner && <UserAvatar src={occ.avatar} name={displayOwner} size={18} />}
-                  <span>{displayOwner ? `${displayOwner} / ${occ.instance}` : occ.instance}</span>
-                  {occ.memory_gb ? (
-                    <span className="rounded-full border border-accent/40 px-1.5 text-[9px] text-accent">
-                      {occ.memory_gb}GB
+      <details className="group mt-4 border-t border-line">
+        <summary className="flex min-h-9 cursor-pointer list-none items-center gap-2 rounded pt-1.5 text-xs text-muted hover:text-fg focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent [&::-webkit-details-marker]:hidden">
+          <span className="flex-1 font-medium">趋势与占用</span>
+          {(gpu.occupants.length > 0 || processes.length > 0) && (
+            <span>{gpu.occupants.length} 个实例 · {processes.length} 个进程</span>
+          )}
+          <ChevronDown aria-hidden="true" size={15} className="shrink-0 transition-transform group-open:rotate-180" />
+        </summary>
+        <div className="mt-2 space-y-4">
+          <GpuSparkline gpuIndex={gpu.index} history={history} />
+
+          {gpu.occupants.length > 0 && (
+            <div>
+              <h4 className="mb-2 text-xs font-medium text-muted">占用实例</h4>
+              <ul className="space-y-2">
+                {gpu.occupants.map((occ, idx) => {
+                  const displayOwner = occ.display_name || occ.username
+                  return (
+                    <li key={`${occ.username}/${occ.instance}/${idx}`} className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-fg">
+                      {displayOwner && <UserAvatar src={occ.avatar} name={displayOwner} size={18} />}
+                      <span className="min-w-0 break-words">{displayOwner ? `${displayOwner} / ${occ.instance}` : occ.instance}</span>
+                      {Boolean(occ.memory_gb) && <span className="mono text-muted">{occ.memory_gb} GB</span>}
+                      {occ.shared && <span className="text-ok">共享</span>}
+                      {(occ.idle_minutes ?? 0) >= 15 && <span className="text-warn">闲置 {occ.idle_minutes} 分钟</span>}
+                    </li>
+                  )
+                })}
+              </ul>
+            </div>
+          )}
+
+          {processes.length > 0 && (
+            <div>
+              <h4 className="mb-2 text-xs font-medium text-muted">活跃进程</h4>
+              <ul className="max-h-40 space-y-2 overflow-y-auto">
+                {processes.map((proc) => (
+                  <li key={proc.pid} className="mono flex items-center justify-between gap-2 text-xs">
+                    <span className="truncate text-fg" title={proc.full_name || proc.name}>
+                      {proc.name} <span className="text-muted">#{proc.pid}</span>
                     </span>
-                  ) : null}
-                  {occ.shared && (
-                    <span className="rounded-full border border-ok/50 px-1.5 text-[9px] text-ok">共享</span>
-                  )}
-                  {(occ.idle_minutes ?? 0) >= 15 && (
-                    <span className="rounded-full border border-warn/60 px-1.5 text-[9px] text-warn">
-                      闲置 {occ.idle_minutes}m
-                    </span>
-                  )}
-                </div>
-              )
-            })}
-          </div>
-        ) : (
-          <span className="mono text-faint">—</span>
-        )}
-      </div>
-    </div>
+                    <span className="shrink-0 text-muted">{proc.memory_used} MiB</span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+        </div>
+      </details>
+    </article>
   )
 }
 
@@ -309,167 +259,95 @@ const STATUS_META: Record<Instance['status'], { label: string; cls: string }> = 
   error: { label: '异常', cls: 'bg-danger/10 text-danger' },
 }
 
-function MyInstanceCard({
+function MyInstanceRow({
   instance,
   onOpenTerminal,
-  onNavigateInstances,
 }: {
   instance: Instance
   onOpenTerminal: (inst: Instance) => void
-  onNavigateInstances: () => void
 }) {
-  const statusInfo = STATUS_META[instance.status] ?? { label: instance.status, cls: 'bg-raised text-muted' }
+  const status = STATUS_META[instance.status] ?? { label: instance.status, cls: 'bg-raised text-muted' }
   const gpuLabel = instance.gpu_summary || (instance.gpu_ids?.length ? `${instance.gpu_ids.length}× GPU` : '纯 CPU')
   const host = instance.ssh_host || instance.ip_address || window.location.hostname
-  const countdown =
-    instance.status === 'expired'
-      ? `保留期 ${formatCountdown(instance.retain_in_seconds)}`
-      : instance.expires_in_seconds !== undefined && instance.expires_in_seconds !== null
-        ? formatCountdown(instance.expires_in_seconds)
-        : ''
-  const expiringSoon =
-    instance.status === 'expired' ||
-    (typeof instance.expires_in_seconds === 'number' && instance.expires_in_seconds > 0 && instance.expires_in_seconds <= 3 * 86400)
+  const expired = instance.status === 'expired'
+  const seconds = expired ? instance.retain_in_seconds : instance.expires_in_seconds
+  const expiringSoon = expired || (typeof seconds === 'number' && seconds <= 3 * 86400)
+  const countdown = seconds == null ? '' : formatCountdown(seconds)
 
   return (
-    <div className="flex min-w-0 flex-col justify-between rounded-xl border border-line bg-panel p-4 shadow-card">
-      <div>
-        <div className="flex items-start justify-between gap-2">
-          <div className="min-w-0">
-            <div className="flex items-center gap-1.5">
-              <span className="truncate text-[14px] font-semibold text-fg" title={instance.name}>
-                {instance.name}
+    <li className="px-4 py-4 sm:px-5">
+      <div className="flex flex-wrap items-start justify-between gap-x-5 gap-y-3">
+        <div className="min-w-0 flex-1 basis-44">
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+            <h3 className="min-w-0 break-words text-sm font-semibold text-fg">{instance.name}</h3>
+            <span className={`rounded-full px-2 py-0.5 text-xs font-medium ${status.cls}`}>{status.label}</span>
+            {instance.is_collaborator && !instance.is_owner && <span className="text-xs text-muted">共创</span>}
+          </div>
+          <p className="mt-1 flex flex-wrap items-baseline gap-x-3 gap-y-1 text-xs leading-relaxed text-muted">
+            <span className="min-w-0 break-words">{gpuLabel}</span>
+            {countdown && (
+              <span className={expiringSoon ? 'font-medium text-warn' : ''}>
+                {expired ? `保留期 ${countdown}` : countdown}
               </span>
-              {instance.is_collaborator && !instance.is_owner && (
-                <span className="shrink-0 rounded-full border border-accent/40 bg-accent-soft px-1.5 py-0.5 text-[10px] text-accent">
-                  共创
-                </span>
-              )}
-            </div>
-            <div className="mono mt-0.5 truncate text-[11px] text-faint" title={instance.image}>
-              {instance.image}
-            </div>
-          </div>
-          <span className={`shrink-0 rounded-full px-2.5 py-0.5 text-[11px] font-medium ${statusInfo.cls}`}>
-            {statusInfo.label}
-          </span>
+            )}
+          </p>
+          {instance.error && <p className="mt-1 truncate text-xs text-danger" title={instance.error}>{instance.error}</p>}
         </div>
 
-        <div className="mt-3 flex flex-wrap items-center gap-1.5">
-          <span className="inline-flex items-center gap-1 rounded-md bg-accent-soft px-2 py-0.5 text-[11px] font-medium text-accent">
-            <Cpu size={11} />
-            {gpuLabel}
-          </span>
-          {instance.cpu_limit ? (
-            <span className="mono rounded-md bg-raised px-2 py-0.5 text-[11px] text-muted">
-              {instance.cpu_limit} 核
-            </span>
-          ) : null}
-          {instance.memory_limit_gb ? (
-            <span className="mono rounded-md bg-raised px-2 py-0.5 text-[11px] text-muted">
-              {instance.memory_limit_gb} GB 内存
-            </span>
-          ) : null}
-        </div>
-
-        <div className="mt-3 space-y-1 text-[11.5px] text-muted">
-          <div className="mono truncate" title={`${instance.ssh_user || 'root'}@${host}:${instance.ssh_port}`}>
-            SSH：{instance.ssh_user || 'root'}@{host}:{instance.ssh_port}
-          </div>
-          {countdown && (
-            <div className={`text-[11px] ${expiringSoon ? 'font-medium text-warn' : 'text-faint'}`}>
-              {countdown}
-            </div>
-          )}
-          {instance.error && (
-            <div className="truncate text-[11px] text-danger" title={instance.error}>
-              {instance.error}
-            </div>
-          )}
-        </div>
-      </div>
-
-      <div className="mt-3.5 flex flex-wrap items-center gap-2 border-t border-line pt-3">
         {instance.status === 'running' && (
-          <button
-            type="button"
-            onClick={() => onOpenTerminal(instance)}
-            className="inline-flex h-7 items-center gap-1 rounded-lg border border-accent/40 bg-accent-soft px-2.5 text-[11.5px] font-medium text-accent hover:border-accent"
-          >
-            <Terminal size={12} />
-            终端
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => onOpenTerminal(instance)}
+              className="inline-flex min-h-9 items-center gap-1.5 rounded-lg bg-accent-soft px-3 text-xs font-medium text-accent hover:bg-raised"
+            >
+              <Terminal aria-hidden="true" size={14} />
+              终端
+            </button>
+            {instance.desktop_enabled && instance.desktop_url && (
+              <a
+                href={instance.desktop_url}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex min-h-9 items-center gap-1.5 rounded-lg border border-line px-3 text-xs text-fg hover:border-strong"
+              >
+                <Monitor aria-hidden="true" size={14} />
+                桌面
+              </a>
+            )}
+          </div>
         )}
-        {instance.status === 'running' && instance.desktop_enabled && instance.desktop_url && (
-          <a
-            href={instance.desktop_url}
-            target="_blank"
-            rel="noreferrer"
-            className="inline-flex h-7 items-center gap-1 rounded-lg border border-line bg-raised px-2.5 text-[11.5px] text-fg hover:border-strong"
-          >
-            <Monitor size={12} />
-            桌面
-          </a>
-        )}
-        <button
-          type="button"
-          onClick={onNavigateInstances}
-          className="ml-auto inline-flex h-7 items-center gap-1 text-[11.5px] text-muted hover:text-fg"
-        >
-          管理
-          <ArrowRight size={12} />
-        </button>
       </div>
-    </div>
-  )
-}
 
-function ProfileStockCard({
-  profile,
-  onNavigateInstances,
-}: {
-  profile: VgpuProfile
-  onNavigateInstances: () => void
-}) {
-  const avail = profile.total_slices_available
-  return (
-    <div className="min-w-0 rounded-xl border border-line bg-panel p-4 shadow-card">
-      <div className="flex items-start justify-between gap-2">
-        <div className="flex min-w-0 items-center gap-2.5">
-          <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-line bg-raised">
-            <NvidiaLogo size={18} />
+      <details className="group mt-2">
+        <summary className="inline-flex min-h-8 cursor-pointer list-none items-center gap-1.5 rounded text-xs text-muted hover:text-fg focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent [&::-webkit-details-marker]:hidden">
+          <ChevronDown aria-hidden="true" size={14} className="transition-transform group-open:rotate-180" />
+          连接与配置
+        </summary>
+        <dl className="mt-1 grid gap-x-6 gap-y-2 rounded-lg bg-canvas px-3 py-2.5 text-xs sm:grid-cols-2">
+          <div className="min-w-0">
+            <dt className="text-muted">SSH</dt>
+            <dd className="mono mt-1 break-all text-fg">{instance.ssh_user || 'root'}@{host}:{instance.ssh_port}</dd>
           </div>
           <div className="min-w-0">
-            <div className="truncate text-[13.5px] font-semibold text-fg" title={profile.model_name}>
-              {profile.short_name || profile.label}
-            </div>
-            <div className="mt-0.5 text-[11px] text-faint">
-              {profile.memory_gb} GB 显存 · 弹性共享调度
-            </div>
+            <dt className="text-muted">镜像</dt>
+            <dd className="mono mt-1 break-all text-fg">{instance.image}</dd>
           </div>
-        </div>
-        <span
-          className={`shrink-0 rounded-full px-2.5 py-0.5 text-[11px] font-medium ${
-            profile.max_count_for_instance > 0 ? 'bg-ok/10 text-ok' : 'bg-raised text-faint'
-          }`}
-        >
-          {profile.max_count_for_instance > 0 ? '可申请' : '暂不可用'}
-        </span>
-      </div>
-      <div className="mt-3 flex items-center justify-between border-t border-line pt-2.5 text-[11px] text-muted">
-        <span>单实例最多配 {profile.max_count_for_instance} 张</span>
-        {avail > 0 && (
-          <button
-            type="button"
-            onClick={onNavigateInstances}
-            className="inline-flex items-center gap-1 font-medium text-accent hover:underline"
-          >
-            去创建
-            <ArrowRight size={11} />
-          </button>
-        )}
-      </div>
-    </div>
+          {Boolean(instance.cpu_limit) && (
+            <div>
+              <dt className="text-muted">CPU</dt>
+              <dd className="mt-1 text-fg">{instance.cpu_limit} 核</dd>
+            </div>
+          )}
+          {Boolean(instance.memory_limit_gb) && (
+            <div>
+              <dt className="text-muted">内存</dt>
+              <dd className="mt-1 text-fg">{instance.memory_limit_gb} GB</dd>
+            </div>
+          )}
+        </dl>
+      </details>
+    </li>
   )
 }
 
@@ -500,106 +378,111 @@ function PersonalOverview({
   const usedGpus = ownInstances
     .filter((inst) => inst.status === 'running' || inst.status === 'initializing')
     .reduce((sum, inst) => sum + (inst.gpu_ids?.length ?? 0), 0)
-  const expiringList = myInstances.filter(
+  const expiringCount = myInstances.filter(
     (inst) =>
       inst.status === 'expired' ||
       (typeof inst.expires_in_seconds === 'number' && inst.expires_in_seconds > 0 && inst.expires_in_seconds <= 3 * 86400),
-  )
-
-  const instQuotaValue = user.max_instances > 0 ? `${ownInstances.length} / ${user.max_instances}` : `${ownInstances.length} 个`
+  ).length
+  const countedInstances = ownInstances.filter((inst) => inst.status !== 'error').length
+  const instQuotaValue = user.max_instances > 0 ? `${countedInstances} / ${user.max_instances}` : `${countedInstances} 个`
 
   return (
-    <>
-      {expiringList.length > 0 && (
-        <div className="mb-4 flex items-center justify-between gap-3 rounded-lg border border-warn/50 bg-warn/10 px-3.5 py-2.5 text-[12px] text-warn">
-          <div className="flex items-center gap-2">
-            <AlertTriangle size={14} className="shrink-0" />
-            <span>
-              你有 {expiringList.length} 个实例已到期或将在 3 天内到期，请及时前往实例管理续期。
-            </span>
-          </div>
+    <div className="space-y-7 sm:space-y-8">
+      <div className="space-y-3">
+        <dl aria-label="实例与配额" className="grid grid-cols-3 gap-px overflow-hidden rounded-xl border border-line bg-line shadow-card">
+          <Stat label="运行中" value={loaded ? `${runningCount} 个` : '—'} sub={loaded ? `共 ${myInstances.length} 个，含共创` : undefined} />
+          <Stat label="实例配额" value={loaded ? instQuotaValue : '—'} sub={user.max_instances > 0 ? '名下实例' : '配额不限'} />
+          <Stat label="已用 GPU" value={loaded ? `${usedGpus} 张` : '—'} sub="名下运行与初始化" />
+        </dl>
+
+        {expiringCount > 0 && (
           <button
             type="button"
             onClick={onNavigateInstances}
-            className="shrink-0 rounded-md border border-warn/40 px-2.5 py-1 text-[11px] font-medium hover:bg-warn/10"
+            className="flex min-h-12 w-full items-center gap-2.5 rounded-xl border border-line bg-panel px-4 py-3 text-left text-sm text-fg hover:border-warn"
           >
-            去处理
+            <AlertTriangle aria-hidden="true" size={16} className="shrink-0 text-warn" />
+            <span className="flex-1">{expiringCount} 个实例已到期或将在 3 天内到期</span>
+            <span className="inline-flex shrink-0 items-center gap-1 text-xs font-medium text-accent">
+              去续期 <ArrowRight aria-hidden="true" size={13} />
+            </span>
           </button>
-        </div>
-      )}
-
-      <div className="grid grid-cols-2 gap-px overflow-hidden rounded-xl border border-line bg-line md:grid-cols-4">
-        <Stat label="运行中实例" value={`${runningCount} / ${myInstances.length}`} sub="含本人及共创实例" />
-        <Stat label="已用 GPU" value={`${usedGpus} 张`} sub="全规格无限制" />
-        <Stat label="个人实例配额" value={instQuotaValue} sub={user.max_instances > 0 ? '名下实例上限' : '配额不限'} />
-        <Stat
-          label="到期提醒"
-          value={expiringList.length > 0 ? `${expiringList.length} 个` : '正常'}
-          sub={expiringList.length > 0 ? '3 天内到期或保留中' : '暂无临期实例'}
-        />
+        )}
       </div>
 
-      <section className="mt-6">
-        <div className="mb-2.5 flex items-center justify-between">
-          <div className="mono text-[10px] tracking-[0.12em] text-faint">我的实例</div>
-          <button
-            type="button"
-            onClick={onNavigateInstances}
-            className="inline-flex items-center gap-1 text-[12px] font-medium text-accent hover:underline"
-          >
-            全部实例管理
-            <ArrowRight size={13} />
-          </button>
+      <section aria-labelledby="my-instances-title">
+        <div className="mb-4 flex flex-wrap items-baseline justify-between gap-2">
+          <h2 id="my-instances-title" className="text-base font-semibold text-fg">我的实例</h2>
+          {myInstances.length > 0 && (
+            <button
+              type="button"
+              onClick={onNavigateInstances}
+              className="inline-flex items-center gap-1.5 text-sm font-medium text-accent hover:underline"
+            >
+              实例管理 <ArrowRight aria-hidden="true" size={14} />
+            </button>
+          )}
         </div>
         {myInstances.length > 0 ? (
-          <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
+          <ul className="divide-y divide-line rounded-xl border border-line bg-panel shadow-card">
             {myInstances.map((inst) => (
-              <MyInstanceCard
-                key={inst.id}
-                instance={inst}
-                onOpenTerminal={onOpenTerminal}
-                onNavigateInstances={onNavigateInstances}
-              />
+              <MyInstanceRow key={inst.id} instance={inst} onOpenTerminal={onOpenTerminal} />
             ))}
-          </div>
+          </ul>
         ) : (
-          <div className="rounded-xl border border-line bg-panel px-4 py-10 text-center">
-            <div className="text-[13px] text-muted">
-              {loaded ? '你还没有创建或加入任何算力实例' : '正在加载实例...'}
-            </div>
+          <div className="rounded-xl border border-line bg-panel px-5 py-7">
+            <p className="text-sm text-muted">{loaded ? '暂无个人或共创实例' : '正在读取实例…'}</p>
             {loaded && (
               <button
                 type="button"
                 onClick={onNavigateInstances}
-                className="mt-3 inline-flex h-8 items-center gap-1.5 rounded-lg bg-accent px-3.5 text-[12px] font-medium text-white hover:opacity-90"
+                className="mt-3 inline-flex min-h-9 items-center gap-1.5 rounded-lg bg-accent px-3.5 text-sm font-medium text-white hover:opacity-90"
               >
                 前往创建实例
-                <ArrowRight size={13} />
+                <ArrowRight aria-hidden="true" size={14} />
               </button>
             )}
           </div>
         )}
       </section>
 
-      <section className="mt-6">
-        <div className="mono mb-2.5 text-[10px] tracking-[0.12em] text-faint">可申请 GPU 规格</div>
+      <section aria-labelledby="gpu-profiles-title">
+        <h2 id="gpu-profiles-title" className="mb-4 text-base font-semibold text-fg">可申请 GPU 规格</h2>
         {profiles.length > 0 ? (
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
-            {profiles.map((profile) => (
-              <ProfileStockCard
-                key={profile.id}
-                profile={profile}
-                onNavigateInstances={onNavigateInstances}
-              />
-            ))}
-          </div>
+          <details className="group rounded-xl border border-line bg-panel shadow-card">
+            <summary className="flex min-h-12 cursor-pointer list-none items-center gap-2 rounded-xl px-4 py-3 text-sm text-fg focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent sm:px-5 [&::-webkit-details-marker]:hidden">
+              <span className="flex-1 font-medium">规格列表</span>
+              <span className="text-xs text-muted">{profiles.length} 种规格</span>
+              <ChevronDown aria-hidden="true" size={16} className="shrink-0 text-muted transition-transform group-open:rotate-180" />
+            </summary>
+            <table className="w-full table-fixed text-left text-xs sm:text-sm" aria-label="可申请 GPU 规格">
+              <thead className="border-y border-line bg-canvas text-muted">
+                <tr>
+                  <th scope="col" className="w-1/2 px-4 py-2.5 font-medium sm:px-5">型号</th>
+                  <th scope="col" className="w-1/5 px-2 py-2.5 font-medium">显存</th>
+                  <th scope="col" className="px-2 py-2.5 font-medium">单实例上限</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-line">
+                {profiles.map((profile) => (
+                  <tr key={profile.id}>
+                    <th scope="row" className="break-words px-4 py-3 font-medium text-fg sm:px-5">{profile.short_name || profile.label}</th>
+                    <td className="whitespace-nowrap px-2 py-3 text-muted">{profile.memory_gb} GB</td>
+                    <td className="px-2 py-3 text-muted">
+                      {profile.max_count_for_instance > 0 ? `${profile.max_count_for_instance} 张` : '暂不可用'}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </details>
         ) : (
-          <div className="rounded-xl border border-line bg-panel px-4 py-8 text-center text-[12px] text-faint">
-            {loaded ? '当前暂无可用 GPU 规格' : '加载中...'}
-          </div>
+          <p className="rounded-xl border border-line bg-panel px-5 py-7 text-sm text-muted">
+            {loaded ? '当前暂无可用 GPU 规格' : '正在读取 GPU 规格…'}
+          </p>
         )}
       </section>
-    </>
+    </div>
   )
 }
 
@@ -662,18 +545,21 @@ export function DashboardPage({
   const free = gpus.length - busy
   const system = data?.system
   const alerts = data?.alerts ?? []
+  const criticalAlert = alerts.find((alert) => alert.level === 'critical')
+  const headlineAlert = criticalAlert ?? alerts[0]
   const levelOf = (key: string) => alerts.find((item) => item.key === key)?.level ?? ''
 
   return (
     <div className="min-w-0">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <PageHeader title={admin ? '系统概览' : '我的概览'} />
-        {admin && (
-          <div className="mb-4 inline-flex rounded-lg border border-line bg-panel p-0.5 text-[12px]">
+      <PageHeader
+        title={admin ? '系统概览' : '我的概览'}
+        action={admin && (
+          <div role="group" aria-label="概览视图" className="inline-flex rounded-lg border border-line bg-panel p-1 text-sm">
             <button
               type="button"
+              aria-pressed={view === 'host'}
               onClick={() => setView('host')}
-              className={`rounded-md px-3 py-1 font-medium transition ${
+              className={`rounded-md px-3 py-1.5 font-medium transition ${
                 view === 'host' ? 'bg-accent text-white' : 'text-muted hover:text-fg'
               }`}
             >
@@ -681,8 +567,9 @@ export function DashboardPage({
             </button>
             <button
               type="button"
+              aria-pressed={view === 'mine'}
               onClick={() => setView('mine')}
-              className={`rounded-md px-3 py-1 font-medium transition ${
+              className={`rounded-md px-3 py-1.5 font-medium transition ${
                 view === 'mine' ? 'bg-accent text-white' : 'text-muted hover:text-fg'
               }`}
             >
@@ -690,7 +577,7 @@ export function DashboardPage({
             </button>
           </div>
         )}
-      </div>
+      />
 
       {error && (
         <div className="mb-4 rounded-lg border border-line bg-raised px-3.5 py-2 text-[11px] text-accent">{error}</div>
@@ -706,92 +593,101 @@ export function DashboardPage({
           onNavigateInstances={onNavigateInstances}
         />
       ) : (
-        <>
-          {data && !data.available && (
-            <div className="mb-4 rounded-lg border border-line bg-raised px-3.5 py-2 text-[11px] text-muted">未读取到 GPU</div>
-          )}
-
-          {alerts.length > 0 ? (
-            <div className="mb-4 space-y-2">
-              {alerts.map((alert) => (
-                <AlertRow key={alert.key} alert={alert} />
-              ))}
+        <div className="space-y-7 sm:space-y-8">
+          <div className="space-y-3">
+            <div className="flex flex-wrap items-center gap-x-5 gap-y-2 text-sm text-muted">
+              <span className={`inline-flex items-center gap-2 font-medium ${data?.docker_available === false ? 'text-danger' : ''}`}>
+                <span aria-hidden="true" className={`h-2 w-2 rounded-full ${data ? (data.docker_available ? 'bg-ok' : 'bg-danger') : 'bg-off'}`} />
+                Docker {data ? (data.docker_available ? '在线' : '离线') : '状态未知'}
+              </span>
+              {system && <span>已运行 {formatUptime(system.uptime)}</span>}
             </div>
-          ) : (
-            data && (
-              <div className="mb-4 flex items-center gap-2 rounded-lg border border-line bg-panel px-3.5 py-2 text-[11px] text-muted">
-                <CheckCircle2 size={13} className="shrink-0 text-ok" />
-                <span>系统指标正常</span>
-              </div>
-            )
-          )}
 
-          <div className="grid grid-cols-2 gap-px overflow-hidden rounded-xl border border-line bg-line md:grid-cols-4">
-            <Stat label="物理 GPU" value={`${gpus.length} 张`} />
-            <Stat label="已占用" value={`${busy}/${gpus.length}`} />
-            <Stat label="可用" value={`${free} 张`} />
-            <Stat label="DOCKER" value={data ? (data.docker_available ? 'ONLINE' : 'OFFLINE') : '—'} />
+            {headlineAlert && (
+              <details className={`group rounded-xl border ${criticalAlert ? 'border-danger/50' : 'border-warn/50'} bg-panel`}>
+                <summary className="flex min-h-12 cursor-pointer list-none items-center gap-2.5 rounded-xl px-4 py-3 text-sm focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent [&::-webkit-details-marker]:hidden">
+                  <AlertTriangle aria-hidden="true" size={16} className={`shrink-0 ${criticalAlert ? 'text-danger' : 'text-warn'}`} />
+                  <span className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-2 gap-y-0.5 text-fg">
+                    <span className="font-semibold">{alerts.length} 条告警</span>
+                    <span className="text-muted">{headlineAlert.title}</span>
+                  </span>
+                  <ChevronDown aria-hidden="true" size={16} className="shrink-0 text-muted transition-transform group-open:rotate-180" />
+                </summary>
+                <ul className="mx-4 divide-y divide-line border-t border-line">
+                  {alerts.map((alert) => <AlertRow key={alert.key} alert={alert} />)}
+                </ul>
+              </details>
+            )}
           </div>
 
-          {system && (
-            <section className="mt-6">
-              <div className="mono mb-2.5 text-[9px] tracking-[0.14em] text-faint">主机系统</div>
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
-                <MetricCard
+          <section aria-labelledby="host-metrics-title">
+            <h2 id="host-metrics-title" className="mb-4 text-base font-semibold text-fg">主机资源</h2>
+            {system ? (
+              <dl className="grid grid-cols-2 gap-px overflow-hidden rounded-xl border border-line bg-line shadow-card xl:grid-cols-4">
+                <HostMetric
                   label="CPU"
                   value={`${system.cpu.percent.toFixed(1)}%`}
                   percent={system.cpu.percent}
                   level={levelOf('cpu')}
-                  detail={`${system.cpu.cores} 核 · 负载 ${system.cpu.load
-                    .map((item) => item.toFixed(2))
-                    .join(' / ')}`}
+                  detail={`${system.cpu.cores} 核`}
                 />
-                <MetricCard
+                <HostMetric
                   label="内存"
                   value={`${system.memory.percent.toFixed(1)}%`}
                   percent={system.memory.percent}
                   level={levelOf('memory')}
-                  detail={`已用 ${fmtBytes(system.memory.used)} / ${fmtBytes(
-                    system.memory.total,
-                  )} · 可用 ${fmtBytes(system.memory.available)}`}
+                  detail={(
+                    <>
+                      <span>已用 {formatGiB(system.memory.used)} / {formatGiB(system.memory.total)} GiB</span>
+                      <span>可用 {formatGiB(system.memory.available)} GiB</span>
+                    </>
+                  )}
                 />
-                <MetricCard
+                <HostMetric
                   label="磁盘"
                   value={`${system.disk.percent.toFixed(1)}%`}
                   percent={system.disk.percent}
                   level={levelOf('disk')}
-                  detail={`已用 ${fmtBytes(system.disk.used)} / ${fmtBytes(
-                    system.disk.total,
-                  )} · 剩余 ${fmtBytes(system.disk.free)}`}
+                  detail={(
+                    <>
+                      <span>已用 {formatGiB(system.disk.used)} / {formatGiB(system.disk.total)} GiB</span>
+                      <span>剩余 {formatGiB(system.disk.free)} GiB</span>
+                    </>
+                  )}
                 />
-                <MetricCard
-                  label="系统负载"
+                <HostMetric
+                  label="1 分钟负载"
                   value={(system.cpu.load[0] ?? 0).toFixed(2)}
                   percent={system.cpu.cores ? ((system.cpu.load[0] ?? 0) / system.cpu.cores) * 100 : 0}
                   level={levelOf('load')}
-                  detail={`5 分钟 ${(system.cpu.load[1] ?? 0).toFixed(2)} · 15 分钟 ${(
-                    system.cpu.load[2] ?? 0
-                  ).toFixed(2)} · 运行 ${formatUptime(system.uptime)}`}
+                  detail={`5 / 15 分钟 · ${(system.cpu.load[1] ?? 0).toFixed(2)} / ${(system.cpu.load[2] ?? 0).toFixed(2)}`}
                 />
-              </div>
-            </section>
-          )}
+              </dl>
+            ) : (
+              <p className="rounded-xl border border-line bg-panel px-5 py-7 text-sm text-muted">
+                {loaded ? '暂未获取主机指标' : '正在读取主机指标…'}
+              </p>
+            )}
+          </section>
 
-          <section className="mt-6">
-            <div className="mono mb-2.5 text-[9px] tracking-[0.14em] text-faint">GPU</div>
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
-              {gpus.length ? (
-                gpus.map((gpu) => (
-                  <GpuCard key={gpu.index} gpu={gpu} alerts={alerts} history={history} />
-                ))
-              ) : (
-                <div className="col-span-full rounded-xl border border-line px-4 py-12 text-center text-[12px] text-faint">
-                  {data ? '无 GPU' : '加载中'}
-                </div>
+          <section aria-labelledby="physical-gpus-title">
+            <div className="mb-4 flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+              <h2 id="physical-gpus-title" className="text-base font-semibold text-fg">物理 GPU</h2>
+              {gpus.length > 0 && (
+                <p className="text-xs text-muted">{gpus.length} 张 · {busy} 张已分配 · {free} 张未分配</p>
               )}
             </div>
+            {gpus.length > 0 ? (
+              <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,320px),1fr))] gap-4 sm:gap-5">
+                {gpus.map((gpu) => <GpuCard key={gpu.index} gpu={gpu} alerts={alerts} history={history} />)}
+              </div>
+            ) : (
+              <p className="rounded-xl border border-line bg-panel px-5 py-7 text-sm text-muted">
+                {loaded ? '未读取到物理 GPU' : '正在读取 GPU…'}
+              </p>
+            )}
           </section>
-        </>
+        </div>
       )}
     </div>
   )
