@@ -541,7 +541,10 @@ if [ -x /usr/sbin/sshd ]; then
   fi
   # 启用 706 vGPU 显存切分与型号改写（先用 /bin/true 验证 glibc 兼容，避免阻塞旧系统启动）
   if [ -n "$VGPU_SPECS" ] && [ -f /usr/local/lib/lib706vgpu.so ]; then
-    if LD_PRELOAD=/usr/local/lib/lib706vgpu.so /bin/true 2>/dev/null; then
+    printf '%s\n' "$VGPU_SPECS" > /etc/706-vgpu.conf
+    chmod 644 /etc/706-vgpu.conf 2>/dev/null || true
+    VGPU_ERR=$(LD_PRELOAD=/usr/local/lib/lib706vgpu.so /bin/true 2>&1)
+    if [ $? -eq 0 ]; then
       grep -qxF '/usr/local/lib/lib706vgpu.so' /etc/ld.so.preload 2>/dev/null || echo '/usr/local/lib/lib706vgpu.so' >> /etc/ld.so.preload
       mkdir -p /etc/profile.d
       printf 'export VGPU_SPECS="%s"\n' "$VGPU_SPECS" > /etc/profile.d/706-vgpu.sh
@@ -557,7 +560,7 @@ if [ -x /usr/sbin/sshd ]; then
       done
       log "vGPU interposer active: $VGPU_SPECS"
     else
-      log "vGPU interposer skipped (glibc incompatible)"
+      log "vGPU interposer skipped (glibc incompatible): $VGPU_ERR"
     fi
   fi
   mkdir -p /run/sshd /var/run/sshd /etc/ssh/sshd_config.d
