@@ -24,6 +24,7 @@ SSH 命令 ssh -p ${port} ${user}@${host}
 
 只连接以上实例。优先复用已授权的 SSH 连接和本机专用密钥。若需要添加公钥，先确认目标和本机环境，不覆盖已有密钥或 SSH 配置。
 先核对状态。GPU 任务用 nvidia-smi 检查实例规格，按任务需求选择卡数，启动后核对占用。
+配置服务自启时，先用 706-service status 查看已有服务。用 706-service enable 服务名 -- 前台命令 注册，按需 start，随后核对 status 和 logs。disable 取消自启，stop 停止进程。
 训练只使用我提供的数据集。代码、权重和日志写入 /data，可将 Loss 追加到 /data/loss.jsonl。
 只汇报结果、错误和需要我决定的事项。删除数据前确认，不回显密码或密钥。`
 }

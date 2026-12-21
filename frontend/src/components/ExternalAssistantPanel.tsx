@@ -29,7 +29,6 @@ function promptText(origin: string, access: Token): string {
 
 ${access.instructions}
 
-按需调用接口，权限以服务器返回为准。创建前从镜像和 GPU 接口读取当前值。
 ${access.api_guide}`
 }
 

@@ -169,7 +169,7 @@ export function GuidePage({ onNavigate }: { onNavigate: (page: PageId) => void }
               </div>
               <div>
                 <dt className="font-semibold text-fg">MCP 接入</dt>
-                <dd className="mt-1">选择「MCP」，复制对应客户端的配置。工具列表按账号权限显示，支持查看、审批和撤回合作申请。</dd>
+                <dd className="mt-1">选择「MCP」并复制客户端配置。用 <code className="mono">get_instance_services</code> 查询状态和日志，用 <code className="mono">manage_instance_service</code> 管理服务自启。工具列表按账号权限显示。</dd>
               </div>
               <div>
                 <dt className="font-semibold text-fg">微信专属助手</dt>

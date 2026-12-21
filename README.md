@@ -4,7 +4,7 @@
   <p>面向实验室 / 工坊内网的单机多用户 GPU 算力池管理平台</p>
   <p>
     <img src="frontend/public/nvidia-logo.svg" width="16" height="16" alt="NVIDIA" />
-    <strong>NVIDIA vGPU / CUDA</strong> · Python 3.11 + FastAPI · React 18 · Docker ipvlan L2 · MCP v1.7.0
+    <strong>NVIDIA vGPU / CUDA</strong> · Python 3.11 + FastAPI · React 18 · Docker ipvlan L2 · MCP v1.8.0
   </p>
 </div>
 
@@ -36,7 +36,7 @@
   - 可视化文件管理（浏览、上传、下载、新建目录、在线编辑文本）及内置 SFTP 服务（默认端口 `2222`）；
   - 公共只读数据集 `/datasets` 与公共缓存 `/cache` 自动挂载；
   - 训练 Loss 监控（自动扫描 `/data` 下常见训练日志并绘制曲线）。
-- **AI 助手接入**。`/mcp` 提供 Streamable HTTP，服务版本 `1.7.0`，支持查询 GPU、镜像和实例、管理租期、审批或撤回合作申请。外部提示词、单实例提示词和微信助手技能同步覆盖当前功能。
+- **AI 助手接入**。`/mcp` 提供 Streamable HTTP，服务版本 `1.8.0`，支持查询 GPU、镜像和实例、管理租期、处理合作申请、查询服务日志和管理开机自启。
 - **全页面独立路由**：所有主页面、子标签与实例终端均绑定独立 URL，支持直接打开、刷新保持、浏览器前进后退与登录后自动回跳。
 
 ---
@@ -175,6 +175,8 @@ cd /data
 ```
 
 `706-service stop myapp` 停止当前进程。`706-service disable myapp` 取消下次自启。
+
+AI 助手可通过 `get_instance_services` 查看状态和日志，通过 `manage_instance_service` 注册自启或启停进程。提示词接入和微信助手使用同一组服务接口。
 
 ## 预设镜像与 CentOS / 桌面镜像一键拉取
 

@@ -1640,14 +1640,7 @@ def destroy_instance(
     return {"ok": True}
 
 
-@router.post("/{instance_id}/exec")
-def exec_in_instance(
-    instance_id: int,
-    payload: schemas.ExecInstanceRequest,
-    current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_db),
-) -> Dict[str, Any]:
-    """在运行中的实例容器内直接执行命令（严格校验实例归属与权限，无需 SSH/paramiko）。"""
+def _running_linux_container(instance_id: int, current_user: User, db: Session):
     instance, _owner = _get_owned(instance_id, current_user, db)
     if config.is_windows_image(instance.image):
         raise HTTPException(status_code=400, detail="请通过 Windows 桌面运行命令")
@@ -1667,19 +1660,10 @@ def exec_in_instance(
         raise
     except Exception as exc:
         raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=f"检查容器状态失败：{exc}")
+    return instance, container
 
-    workdir = (payload.workdir or "/data").strip() or "/data"
-    timeout_sec = max(1, min(600, int(payload.timeout or 60)))
-    cmd = payload.command
 
-    exec_argv = [
-        "sh",
-        "-c",
-        'if command -v timeout >/dev/null 2>&1; then exec timeout -k 5 "$1" bash -lc "$2"; else exec bash -lc "$2"; fi',
-        "_",
-        str(timeout_sec),
-        cmd,
-    ]
+def _run_instance_command(instance: Instance, container, exec_argv: List[str], workdir: str) -> Dict[str, Any]:
     try:
         res = container.exec_run(
             exec_argv,
@@ -1699,7 +1683,6 @@ def exec_in_instance(
     stdout = stdout_bytes[:max_bytes].decode("utf-8", errors="replace")
     stderr = stderr_bytes[:max_bytes].decode("utf-8", errors="replace")
 
-    log_action(db, current_user, "执行实例命令", instance.name, cmd.replace("\n", " ")[:180])
     return {
         "exit_code": exit_code,
         "stdout": stdout,
@@ -1708,6 +1691,66 @@ def exec_in_instance(
         "truncated": truncated,
         "workdir": workdir,
     }
+
+
+@router.get("/{instance_id}/services")
+def get_instance_services(
+    instance_id: int,
+    name: str | None = Query(default=None, pattern=schemas.INSTANCE_SERVICE_NAME_PATTERN),
+    logs: bool = Query(default=False),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> Dict[str, Any]:
+    if logs and name is None:
+        raise HTTPException(status_code=400, detail="查看日志时需要指定服务名")
+    instance, container = _running_linux_container(instance_id, current_user, db)
+    args = ["timeout", "-k", "2", "15", "/usr/local/bin/706-service", "logs" if logs else "status"]
+    if name is not None:
+        args.append(name)
+    return _run_instance_command(instance, container, args, "/")
+
+
+@router.post("/{instance_id}/services")
+def manage_instance_service(
+    instance_id: int,
+    payload: schemas.InstanceServiceRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> Dict[str, Any]:
+    instance, container = _running_linux_container(instance_id, current_user, db)
+    args = ["timeout", "-k", "2", "15", "/usr/local/bin/706-service", payload.action, payload.name]
+    workdir = "/"
+    if payload.action == "enable":
+        args.extend(["--", *payload.command])
+        workdir = payload.workdir
+    result = _run_instance_command(instance, container, args, workdir)
+    if result["exit_code"] == 0:
+        log_action(db, current_user, "管理实例服务", instance.name, f"{payload.action} {payload.name}")
+    return result
+
+
+@router.post("/{instance_id}/exec")
+def exec_in_instance(
+    instance_id: int,
+    payload: schemas.ExecInstanceRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> Dict[str, Any]:
+    """以实例 SSH 用户身份执行 Bash 命令。"""
+    instance, container = _running_linux_container(instance_id, current_user, db)
+    workdir = (payload.workdir or "/data").strip() or "/data"
+    cmd = payload.command
+    args = [
+        "sh",
+        "-c",
+        'if command -v timeout >/dev/null 2>&1; then exec timeout -k 5 "$1" bash -lc "$2"; else exec bash -lc "$2"; fi',
+        "_",
+        str(payload.timeout),
+        cmd,
+    ]
+    result = _run_instance_command(instance, container, args, workdir)
+    log_action(db, current_user, "执行实例命令", instance.name, cmd.replace("\n", " ")[:180])
+    return result
 
 
 @router.get("/{instance_id}/loss")

@@ -1,8 +1,8 @@
 from __future__ import annotations
 
-from typing import List, Optional
+from typing import Annotated, List, Literal, Optional
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 
 class LoginRequest(BaseModel):
@@ -126,6 +126,33 @@ class ExecInstanceRequest(BaseModel):
     command: str = Field(min_length=1, max_length=16384)
     workdir: str = Field(default="/data", max_length=512)
     timeout: int = Field(default=60, ge=1, le=600)
+
+
+INSTANCE_SERVICE_NAME_PATTERN = r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$"
+ServiceArgument = Annotated[str, Field(max_length=4096, pattern=r"^[^\x00]*$")]
+
+
+class InstanceServiceQuery(BaseModel):
+    name: Optional[str] = Field(default=None, pattern=INSTANCE_SERVICE_NAME_PATTERN)
+    logs: bool = False
+
+
+class InstanceServiceRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
+
+    action: Literal["enable", "disable", "start", "stop", "restart"]
+    name: str = Field(pattern=INSTANCE_SERVICE_NAME_PATTERN)
+    command: List[ServiceArgument] = Field(default_factory=list, max_length=64)
+    workdir: str = Field(default="/data", max_length=512, pattern=r"^/[^\x00]*$")
+
+    @model_validator(mode="after")
+    def validate_command(self) -> "InstanceServiceRequest":
+        if self.action == "enable":
+            if not self.command or not self.command[0].strip():
+                raise ValueError("启用自启时需要提供前台命令")
+        elif self.command:
+            raise ValueError("仅启用自启时允许提供命令")
+        return self
 
 
 class CreateJobRequest(BaseModel):

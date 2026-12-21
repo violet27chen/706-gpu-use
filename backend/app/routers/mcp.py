@@ -8,6 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.responses import JSONResponse
 from pydantic import ValidationError
 from sqlalchemy.orm import Session
+from starlette.concurrency import run_in_threadpool
 
 from .. import schemas
 from ..assistant import platform_instructions
@@ -25,7 +26,7 @@ router = APIRouter(tags=["mcp"])
 
 MCP_PROTOCOL_VERSION = "2025-03-26"
 
-MCP_SERVER_VERSION = "1.7.0"
+MCP_SERVER_VERSION = "1.8.0"
 
 MCP_TOOLS: List[Dict[str, Any]] = [
     {
@@ -134,8 +135,42 @@ MCP_TOOLS: List[Dict[str, Any]] = [
         },
     },
     {
+        "name": "get_instance_services",
+        "description": "查看 Linux 实例内已注册的服务和运行状态。指定服务名并启用 logs 可查看最近日志。",
+        "annotations": {"readOnlyHint": True},
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "instance_id": {"type": "integer", "description": "实例 ID"},
+                "name": {"type": "string", "pattern": schemas.INSTANCE_SERVICE_NAME_PATTERN},
+                "logs": {"type": "boolean", "default": False, "description": "需要服务名"},
+            },
+            "required": ["instance_id"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "manage_instance_service",
+        "description": "以实例 SSH 账号注册开机自启或管理服务进程。enable 注册自启，start 立即运行，disable 取消自启，stop 停止进程。",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "instance_id": {"type": "integer", "description": "实例 ID"},
+                "action": {"type": "string", "enum": ["enable", "disable", "start", "stop", "restart"]},
+                "name": {"type": "string", "pattern": schemas.INSTANCE_SERVICE_NAME_PATTERN},
+                "command": {
+                    "type": "array", "items": {"type": "string", "maxLength": 4096}, "maxItems": 64,
+                    "description": "仅 enable 使用。依次传入前台程序和参数，每个参数单独一项。",
+                },
+                "workdir": {"type": "string", "default": "/data", "description": "注册服务时使用的工作目录"},
+            },
+            "required": ["instance_id", "action", "name"],
+            "additionalProperties": False,
+        },
+    },
+    {
         "name": "exec_in_instance",
-        "description": "在 Linux 实例内执行已授权的 Shell 命令。Windows 使用桌面。",
+        "description": "以 Linux 实例的 SSH 账号执行已授权的 Bash 命令。",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -381,6 +416,16 @@ def _dispatch_tool(name: str, args: Dict[str, Any], db: Session, current_user: U
                 instances_router.restart_instance(instance_id=inst_id, db=db, current_user=current_user)
             )
         raise HTTPException(status_code=400, detail=f"不支持的操作: {action}")
+    if name == "get_instance_services":
+        lookup = schemas.InstanceServiceQuery(name=args.get("name"), logs=args.get("logs", False))
+        return instances_router.get_instance_services(
+            instance_id=int(args["instance_id"]), name=lookup.name, logs=lookup.logs, current_user=current_user, db=db,
+        )
+    if name == "manage_instance_service":
+        payload = schemas.InstanceServiceRequest(**{key: value for key, value in args.items() if key != "instance_id"})
+        return instances_router.manage_instance_service(
+            instance_id=int(args["instance_id"]), payload=payload, current_user=current_user, db=db,
+        )
     if name == "exec_in_instance":
         inst_id = int(args["instance_id"])
         payload = schemas.ExecInstanceRequest(
@@ -508,8 +553,9 @@ async def mcp_rpc(
         tool_name = str(params.get("name") or "")
         arguments = params.get("arguments") if isinstance(params.get("arguments"), dict) else {}
         try:
-            result = _dispatch_tool(tool_name, arguments, db=db, current_user=current_user)
-            return _jsonrpc_ok(req_id, _tool_result(result, is_error=False))
+            result = await run_in_threadpool(_dispatch_tool, tool_name, arguments, db=db, current_user=current_user)
+            service_error = tool_name in ("get_instance_services", "manage_instance_service") and result["exit_code"] != 0
+            return _jsonrpc_ok(req_id, _tool_result(result, is_error=service_error))
         except HTTPException as exc:
             return _jsonrpc_ok(req_id, _tool_result(f"HTTP {exc.status_code}: {exc.detail}", is_error=True))
         except ValidationError as exc:

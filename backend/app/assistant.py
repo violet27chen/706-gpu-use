@@ -4,7 +4,9 @@ GET /api/images 查询镜像和运行方式
 GET /api/instances 查询实例状态、连接地址和租期
 POST /api/instances 创建实例，GPU 使用 gpu_requests 提交规格 ID 和数量
 POST /api/instances/{id}/{start|stop|restart|renew} 管理实例
-POST /api/instances/{id}/exec 在 Linux 实例执行命令
+GET /api/instances/{id}/services 查看服务状态。传 name 和 logs=true 查看指定服务日志
+POST /api/instances/{id}/services 管理服务。传 name 和 action，动作有 enable、disable、start、stop、restart。enable 还需要 command 参数数组，可指定 workdir，默认 /data
+POST /api/instances/{id}/exec 以实例 SSH 账号执行已授权的 Bash 命令
 GET /api/instances/{id}/loss 查看训练记录
 POST /api/instances/{id}/loss 上报训练记录
 GET /api/instances/collaboration/requests 查看收到和发出的申请
@@ -30,8 +32,10 @@ def platform_instructions(role: str) -> str:
     return "\n".join((
         access,
         "根据接口结果简短作答。只汇报结果、必要的错误和需要用户决定的事项。",
-        "创建前核对镜像和 GPU 规格。GPU 型号代表分配规格，物理卡型号可能不同。",
+        "创建 Linux 实例前核对镜像和 GPU 规格。GPU 型号代表分配规格，物理卡型号可能不同。",
         "已有实例优先恢复。使用用户指定的数据集，代码、权重和日志保存在 /data。",
+        "管理开机自启前先查服务状态。使用服务工具或服务接口，终端中用 706-service。enable 注册前台命令，start 立即启动，disable 取消自启，stop 停止进程。",
+        "启动服务后核对状态和日志。中断正在运行的服务前核对影响。更换基础镜像后可从私有快照恢复旧环境。",
         "先查看合作申请，再审批或撤回。销毁会清理实例数据，执行前确认目标。",
         "令牌、密码和私钥不得写入回复或日志。",
     ))
