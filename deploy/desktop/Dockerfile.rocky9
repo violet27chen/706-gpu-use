@@ -1,0 +1,37 @@
+ARG BASE_IMAGE=docker.m.daocloud.io/library/rockylinux:9
+FROM ${BASE_IMAGE}
+
+ENV TZ=Asia/Shanghai \
+    LANG=C.UTF-8 \
+    LC_ALL=C.UTF-8
+
+# 切换阿里云 Rocky Linux 9 与 EPEL 国内镜像源，安装原生 GNOME 桌面 + noVNC
+RUN sed -i \
+      -e 's|^mirrorlist=|#mirrorlist=|g' \
+      -e 's|^#baseurl=http://dl.rockylinux.org/\$contentdir|baseurl=https://mirrors.aliyun.com/rockylinux|g' \
+      -e 's|^baseurl=http://dl.rockylinux.org/\$contentdir|baseurl=https://mirrors.aliyun.com/rockylinux|g' \
+      /etc/yum.repos.d/rocky*.repo \
+    && dnf install -y --allowerasing epel-release \
+    && rm -f /etc/yum.repos.d/epel-cisco-openh264.repo \
+    && sed -i \
+      -e 's|^metalink=|#metalink=|g' \
+      -e 's|^#baseurl=https://download.example/pub/epel|baseurl=https://mirrors.aliyun.com/epel|g' \
+      -e 's|^#baseurl=https://download.fedoraproject.org/pub/epel|baseurl=https://mirrors.aliyun.com/epel|g' \
+      /etc/yum.repos.d/epel*.repo \
+    && dnf install -y --allowerasing \
+      openssh-server openssh-clients passwd sudo procps-ng iproute curl \
+      gnome-shell gnome-session gnome-classic-session gnome-terminal \
+      nautilus gnome-control-center gedit \
+      xorg-x11-server-Xvfb xorg-x11-xauth dbus-x11 \
+      x11vnc novnc python3-websockify \
+      google-noto-sans-cjk-ttc-fonts dejavu-sans-mono-fonts \
+      mesa-dri-drivers mesa-libGL \
+    && dnf clean all \
+    && rm -rf /var/cache/dnf
+
+COPY 706-start-desktop /usr/local/bin/706-start-desktop
+RUN chmod +x /usr/local/bin/706-start-desktop \
+    && fc-cache -f \
+    && rm -f /etc/ssh/ssh_host_* /etc/706-credentials /var/log/706-*
+
+CMD ["/bin/bash"]

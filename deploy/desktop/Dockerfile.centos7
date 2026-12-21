@@ -1,0 +1,47 @@
+ARG BASE_IMAGE=docker.m.daocloud.io/library/centos:7
+FROM ${BASE_IMAGE}
+
+ENV TZ=Asia/Shanghai \
+    LANG=en_US.UTF-8 \
+    LC_ALL=en_US.UTF-8
+
+# CentOS 7 官方源已停服，统一切换至阿里云 Vault 与 EPEL 国内源
+RUN sed -i \
+      -e 's|^mirrorlist=|#mirrorlist=|g' \
+      -e 's|^#baseurl=http://mirror.centos.org/centos/\$releasever|baseurl=https://mirrors.aliyun.com/centos-vault/7.9.2009|g' \
+      -e 's|^baseurl=http://mirror.centos.org/centos/\$releasever|baseurl=https://mirrors.aliyun.com/centos-vault/7.9.2009|g' \
+      /etc/yum.repos.d/CentOS-*.repo \
+    && yum makecache fast \
+    && yum install -y epel-release \
+    && sed -i \
+      -e 's|^metalink=|#metalink=|g' \
+      -e 's|^#baseurl=http://download.fedoraproject.org/pub/epel|baseurl=https://mirrors.aliyun.com/epel-archive|g' \
+      -e 's|^#baseurl=https://download.fedoraproject.org/pub/epel|baseurl=https://mirrors.aliyun.com/epel-archive|g' \
+      -e 's|^baseurl=http://download.fedoraproject.org/pub/epel|baseurl=https://mirrors.aliyun.com/epel-archive|g' \
+      /etc/yum.repos.d/epel*.repo \
+    && yum makecache fast \
+    && yum install -y \
+      openssh-server openssh-clients passwd sudo procps-ng iproute curl \
+      gnome-shell gnome-session gnome-classic-session gnome-terminal \
+      nautilus gnome-control-center gedit gdm \
+      xorg-x11-server-Xvfb xorg-x11-xauth xorg-x11-utils dbus-x11 \
+      x11vnc novnc python-websockify \
+      wqy-zenhei-fonts wqy-microhei-fonts dejavu-sans-mono-fonts \
+      mesa-dri-drivers mesa-libGL \
+    && yum clean all \
+    && rm -rf /var/cache/yum
+
+# EPEL 7 自带的 python-websockify 0.8.0 不兼容 noVNC 1.3+（会报 400 Client must support 'binary' or 'base64'），
+# 改用 Python 3 安装 websockify 0.10+ 并安装 mailcap 补全 SVG 图标 MIME 类型
+RUN yum install -y python3 python3-pip mailcap \
+    && python3 -m pip install --no-cache-dir -i https://pypi.tuna.tsinghua.edu.cn/simple "websockify==0.10.0" \
+    && if [ -x /usr/local/bin/websockify ]; then ln -sf /usr/local/bin/websockify /usr/bin/websockify; fi \
+    && yum clean all \
+    && rm -rf /var/cache/yum
+
+COPY 706-start-desktop /usr/local/bin/706-start-desktop
+RUN chmod +x /usr/local/bin/706-start-desktop \
+    && fc-cache -f \
+    && rm -f /etc/ssh/ssh_host_* /etc/706-credentials /var/log/706-*
+
+CMD ["/bin/bash"]

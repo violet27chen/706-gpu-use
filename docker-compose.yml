@@ -1,0 +1,82 @@
+services:
+  compute:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        # 构建期基础镜像所在镜像站（由 .env 的 PRESET_REGISTRY 决定，安装脚本会自动选择可用镜像站）
+        REGISTRY: ${PRESET_REGISTRY:-docker.m.daocloud.io}
+    image: workshop706/compute:latest
+    container_name: workshop706-console
+    restart: unless-stopped
+    # 平台需要在宿主机网络命名空间里维护 ipvlan shim 接口与实例路由，并直接监听 80 端口
+    network_mode: host
+    cap_add:
+      - NET_ADMIN
+    # 显式放行 NVIDIA 设备 cgroup 权限（195=nvidia/nvidiactl，510=nvidia-uvm），避免 systemd 重置 cgroup 后 NVML 报错
+    device_cgroup_rules:
+      - 'c 195:* rmw'
+      - 'c 510:* rmw'
+    # 平台自身需要读取 GPU 真实状态（nvidia-smi/NVML），只挂二进制不够，还必须暴露 GPU 设备
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+    environment:
+      ADMIN_USER: ${ADMIN_USER:-admin}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-admin706}
+      JWT_SECRET: ${JWT_SECRET:-706-workshop-change-this-secret}
+      PUBLIC_HOST: ${PUBLIC_HOST:-172.16.221.23}
+      # 平台监听端口（host 网络，直接绑定宿主机端口；80 被占用时改成其他端口）
+      API_PORT: ${API_PORT:-80}
+      JOB_SFTP_PORT: ${JOB_SFTP_PORT:-2222}
+      PRESET_REGISTRY: ${PRESET_REGISTRY:-docker.m.daocloud.io}
+      DESKTOP_IMAGE_22: ${DESKTOP_IMAGE_22:-workshop706/desktop:22.04}
+      DESKTOP_IMAGE_24: ${DESKTOP_IMAGE_24:-workshop706/desktop:24.04}
+      DESKTOP_IMAGE_CENTOS7: ${DESKTOP_IMAGE_CENTOS7:-workshop706/desktop:centos7}
+      DESKTOP_IMAGE_ROCKY9: ${DESKTOP_IMAGE_ROCKY9:-workshop706/desktop:rocky9}
+      ALLOW_REGISTRATION: ${ALLOW_REGISTRATION:-true}
+      REGISTER_MAX_INSTANCES: ${REGISTER_MAX_INSTANCES:-3}
+      IMAGE_PULL_MIRRORS: ${IMAGE_PULL_MIRRORS:-}
+      DATA_DIR: /app/data
+      GPU_USER_DIR: /data/gpu_users
+      OPENCLAW_DATA_DIR: /data/openclaw
+      SHARED_DATASETS_DIR: /data/shared_datasets
+      SHARED_CACHE_DIR: /data/shared_cache
+      HOST_DEV_DIR: /host_dev
+      PIP_INDEX_URL: ${PIP_INDEX_URL:-https://pypi.tuna.tsinghua.edu.cn/simple}
+      PIP_TRUSTED_HOST: ${PIP_TRUSTED_HOST:-pypi.tuna.tsinghua.edu.cn}
+      HF_ENDPOINT: ${HF_ENDPOINT:-https://hf-mirror.com}
+      INSTANCE_INIT_TIMEOUT: ${INSTANCE_INIT_TIMEOUT:-900}
+      # 实例网络：ipvlan L2 直接接入宿主机局域网，独立 IP、无端口映射，SSH 固定 22
+      # 以下网卡/网段/网关/IP 池/shim 地址留空时由平台按默认路由自动探测
+      INSTANCE_NETWORK: ${INSTANCE_NETWORK:-706-lan}
+      INSTANCE_NET_PARENT: ${INSTANCE_NET_PARENT:-}
+      INSTANCE_SUBNET: ${INSTANCE_SUBNET:-}
+      INSTANCE_GATEWAY: ${INSTANCE_GATEWAY:-}
+      INSTANCE_IP_START: ${INSTANCE_IP_START:-}
+      INSTANCE_IP_END: ${INSTANCE_IP_END:-}
+      INSTANCE_DNS: ${INSTANCE_DNS:-223.5.5.5,114.114.114.114}
+      INSTANCE_SHIM_IFACE: ${INSTANCE_SHIM_IFACE:-ipvl706}
+      INSTANCE_SHIM_IP: ${INSTANCE_SHIM_IP:-}
+    volumes:
+      # 宿主机 Docker socket：平台用它创建/管理用户容器
+      - /var/run/docker.sock:/var/run/docker.sock
+      # SQLite 数据库：默认宿主机项目目录下 ./data/pool.db，可用 HOST_DATA_DIR 指定绝对路径
+      # 重建/重启平台容器不会清空该目录，数据会一直保留
+      - ${HOST_DATA_DIR:-./data}:/app/data
+      # 实例数据目录：<用户名>/<实例名> 挂载到容器 /data
+      - /data/gpu_users:/data/gpu_users
+      # OpenClaw 多用户状态目录：宿主机与控制台容器保持同路径，避免 DooD 挂空目录
+      - /data/openclaw:/data/openclaw
+      # 公共只读数据集目录与公共模型/依赖缓存目录
+      - /data/shared_datasets:/data/shared_datasets
+      - /data/shared_cache:/data/shared_cache
+      # 宿主机设备目录只读映射，用于扫描摄像头/串口/CAN 等具身智能外设
+      - /dev:/host_dev:ro
+      # 从宿主机只读挂载 nvidia-smi，供平台采集 GPU 状态
+      - /usr/bin/nvidia-smi:/usr/bin/nvidia-smi:ro
+      - /usr/lib/x86_64-linux-gnu/libnvidia-ml.so.1:/usr/lib/x86_64-linux-gnu/libnvidia-ml.so.1:ro

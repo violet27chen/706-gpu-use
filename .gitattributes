@@ -1,0 +1,2 @@
+*.sh text eol=lf
+deploy/desktop/706-start-desktop text eol=lf

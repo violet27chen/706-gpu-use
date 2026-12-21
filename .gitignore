@@ -1,0 +1,14 @@
+node_modules/
+frontend/dist/
+data/
+.env
+.workbuddy/
+__pycache__/
+*.pyc
+.venv/
+*.log
+*.db
+*.db-wal
+*.db-shm
+*.tar.gz
+*.zip

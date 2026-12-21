@@ -1,0 +1,215 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* 默认清爽云控制台浅色主题（参考 Arco Design / 火山引擎 / AutoDL） */
+:root {
+  --bg: #f4f6f9;
+  --panel: #ffffff;
+  --raised: #f7f8fa;
+  --line: #e5e8ef;
+  --line-strong: #c9cdd4;
+  --fg: #1d2129;
+  --muted: #4e5969;
+  --faint: #86909c;
+  --accent: #165dff;
+  --accent-hover: #0e42d2;
+  --accent-soft: rgba(22, 93, 255, 0.08);
+  --warn: #ff7d00;
+  --danger: #f53f3f;
+  --ok: #00b42a;
+  --off: #86909c;
+  --shadow-card: 0 1px 2px rgba(15, 23, 42, 0.04), 0 1px 3px rgba(15, 23, 42, 0.03);
+  color-scheme: light;
+}
+
+/* 自动模式跟随系统深色（干净深蓝灰，告别暗黑金） */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme='light']) {
+    --bg: #0f1218;
+    --panel: #161b24;
+    --raised: #1e2430;
+    --line: #272f3f;
+    --line-strong: #394458;
+    --fg: #e8ecf4;
+    --muted: #98a2b3;
+    --faint: #667085;
+    --accent: #3c7eff;
+    --accent-hover: #5c94ff;
+    --accent-soft: rgba(60, 126, 255, 0.14);
+    --warn: #ff9a2e;
+    --danger: #f76560;
+    --ok: #23c343;
+    --off: #667085;
+    --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.25);
+    color-scheme: dark;
+  }
+}
+
+:root[data-theme='light'] {
+  --bg: #f4f6f9;
+  --panel: #ffffff;
+  --raised: #f7f8fa;
+  --line: #e5e8ef;
+  --line-strong: #c9cdd4;
+  --fg: #1d2129;
+  --muted: #4e5969;
+  --faint: #86909c;
+  --accent: #165dff;
+  --accent-hover: #0e42d2;
+  --accent-soft: rgba(22, 93, 255, 0.08);
+  --warn: #ff7d00;
+  --danger: #f53f3f;
+  --ok: #00b42a;
+  --off: #86909c;
+  --shadow-card: 0 1px 2px rgba(15, 23, 42, 0.04), 0 1px 3px rgba(15, 23, 42, 0.03);
+  color-scheme: light;
+}
+
+:root[data-theme='dark'] {
+  --bg: #0f1218;
+  --panel: #161b24;
+  --raised: #1e2430;
+  --line: #272f3f;
+  --line-strong: #394458;
+  --fg: #e8ecf4;
+  --muted: #98a2b3;
+  --faint: #667085;
+  --accent: #3c7eff;
+  --accent-hover: #5c94ff;
+  --accent-soft: rgba(60, 126, 255, 0.14);
+  --warn: #ff9a2e;
+  --danger: #f76560;
+  --ok: #23c343;
+  --off: #667085;
+  --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.25);
+  color-scheme: dark;
+}
+
+/* 单色黑色官方 Logo（如 Ollama）在深色主题下自动反色为纯白 */
+.logo-mono-invert {
+  filter: none;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme='light']) .logo-mono-invert {
+    filter: invert(1);
+  }
+}
+
+:root[data-theme='light'] .logo-mono-invert {
+  filter: none;
+}
+
+:root[data-theme='dark'] .logo-mono-invert {
+  filter: invert(1);
+}
+
+/* Web SSH 终端固定暗色，不随全局主题切换 */
+.shell-dark {
+  --bg: #0d1117;
+  --panel: #161b22;
+  --raised: #1f2633;
+  --line: #2b3444;
+  --line-strong: #3f4b61;
+  --fg: #e6edf3;
+  --muted: #8b949e;
+  --faint: #6e7681;
+  --accent: #3c7eff;
+  --accent-hover: #5c94ff;
+  --accent-soft: rgba(60, 126, 255, 0.16);
+  --warn: #ff9a2e;
+  --danger: #f76560;
+  --ok: #23c343;
+  --off: #6e7681;
+  color-scheme: dark;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+.app-shell {
+  height: 100vh;
+  height: 100dvh;
+}
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--fg);
+  font-family: -apple-system, BlinkMacSystemFont, 'Inter', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif;
+  font-size: 13.5px;
+  line-height: 1.5;
+  overflow: hidden;
+  -webkit-font-smoothing: antialiased;
+  -webkit-text-size-adjust: 100%;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+.mono {
+  font-family: 'JetBrains Mono', 'SFMono-Regular', Menlo, Monaco, Consolas, monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+.card-surface {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  box-shadow: var(--shadow-card);
+}
+
+input,
+select,
+textarea,
+button {
+  font: inherit;
+  color: inherit;
+  transition: border-color 140ms ease, background-color 140ms ease, color 140ms ease, box-shadow 140ms ease;
+}
+
+input:focus,
+select:focus,
+textarea:focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+
+button:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+
+input::placeholder,
+textarea::placeholder {
+  color: var(--faint);
+}
+
+::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--line-strong);
+  border-radius: 9999px;
+}
+
+::selection {
+  background: var(--accent);
+  color: #ffffff;
+}
+
+.shell-dark input::selection {
+  background: #394458;
+  color: transparent;
+}

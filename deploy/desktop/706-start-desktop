@@ -1,0 +1,127 @@
+#!/bin/sh
+# 706 工坊：在 Xvfb 上启动真实 GNOME 桌面（兼容 Ubuntu / CentOS / Rocky），并对外提供 noVNC
+export DISPLAY=:1
+export XDG_RUNTIME_DIR=/run/user/0
+export XDG_SESSION_TYPE=x11
+if [ -f /usr/share/gnome-session/sessions/ubuntu.session ]; then
+  export XDG_SESSION_DESKTOP=ubuntu
+  export XDG_CURRENT_DESKTOP=ubuntu:GNOME
+  export GNOME_SHELL_SESSION_MODE=ubuntu
+elif [ -f /usr/share/gnome-session/sessions/gnome-classic.session ]; then
+  export XDG_SESSION_DESKTOP=gnome-classic
+  export XDG_CURRENT_DESKTOP=GNOME-Classic:GNOME
+  export GNOME_SHELL_SESSION_MODE=classic
+else
+  export XDG_SESSION_DESKTOP=gnome
+  export XDG_CURRENT_DESKTOP=GNOME
+fi
+export LIBGL_ALWAYS_SOFTWARE=1
+export NO_AT_BRIDGE=1
+[ -n "$LANG" ] || export LANG=C.UTF-8
+mkdir -p /run/user/0 /run/dbus /tmp/.X11-unix
+chmod 700 /run/user/0 2>/dev/null || true
+port_open() {
+  timeout 2 bash -c "exec 3<>/dev/tcp/127.0.0.1/$1" >/dev/null 2>&1
+}
+proc_alive() {
+  ps -eo stat=,comm= 2>/dev/null | awk -v c="$1" '$1 !~ /^Z/ && $2 == c {f=1} END {exit !f}'
+}
+system_dbus_alive() {
+  ps -eo stat=,comm=,args= 2>/dev/null | awk '$1 !~ /^Z/ && $2 == "dbus-daemon" && /--system/ {f=1} END {exit !f}'
+}
+
+# gnome-session / gnome-shell 需要系统 D-Bus；容器重启后 /run 里可能残留旧 pid/socket
+if ! system_dbus_alive; then
+  rm -f /run/dbus/pid /run/dbus/system_bus_socket
+  dbus-daemon --system --fork >/var/log/706-dbus.log 2>&1 || true
+fi
+
+# 容器内没有 logind；若存在 /run/systemd/seats，GNOME Shell 会误判并崩溃
+rm -rf /run/systemd/seats /run/systemd/sessions /run/systemd/users 2>/dev/null || true
+
+# 网络：实例 eth0 是 ipvlan 类型，NetworkManager 不托管 ipvlan 网卡；为了让 GNOME 顶部显示“已联网”，
+# 在容器内建一对 veth 作为 NM 托管的占位连接（只配私有地址、不设默认路由，不影响 eth0 的真实业务流量）
+setup_network() {
+  command -v NetworkManager >/dev/null 2>&1 || return 0
+  mkdir -p /etc/NetworkManager/conf.d /etc/NetworkManager/system-connections /run/NetworkManager
+  ip link show vethnm >/dev/null 2>&1 || ip link add vethnm type veth peer name vethpeer 2>/dev/null || true
+  ip link set vethnm up 2>/dev/null || true
+  ip link set vethpeer up 2>/dev/null || true
+  printf '[main]\ndns=none\nplugins=keyfile\n[keyfile]\nunmanaged-devices=interface-name:vethpeer\n' > /etc/NetworkManager/conf.d/99-706.conf
+  rm -f /etc/NetworkManager/system-connections/706-*.nmconnection
+  cat > /etc/NetworkManager/system-connections/706-nm.nmconnection <<'NM_EOF'
+[connection]
+id=706-nm
+type=ethernet
+interface-name=vethnm
+autoconnect=true
+
+[ethernet]
+
+[ipv4]
+method=manual
+address1=10.250.250.250/24
+never-default=true
+ignore-auto-dns=true
+may-fail=false
+
+[ipv6]
+method=ignore
+NM_EOF
+  chmod 600 /etc/NetworkManager/system-connections/706-nm.nmconnection
+  if proc_alive NetworkManager; then
+    nmcli con reload >/dev/null 2>&1 || true
+  else
+    rm -f /run/NetworkManager/NetworkManager.pid
+    nohup NetworkManager --no-auto-default="*" >/var/log/706-nm.log 2>&1 < /dev/null &
+  fi
+  i=0
+  while [ $i -lt 30 ]; do
+    case "$(nmcli -t -f STATE general status 2>/dev/null | head -1)" in
+      connected*) break;;
+    esac
+    sleep 0.5
+    i=$((i+1))
+  done
+}
+setup_network
+
+# Xvfb（GLX + 软件渲染，供 GNOME Shell 使用）
+if ! proc_alive Xvfb; then
+  rm -f /tmp/.X1-lock /tmp/.X11-unix/X1
+  nohup Xvfb :1 -screen 0 1600x900x24 -ac +extension GLX +render -noreset >/var/log/706-xvfb.log 2>&1 < /dev/null &
+  i=0
+  while [ $i -lt 50 ]; do
+    [ -S /tmp/.X11-unix/X1 ] && break
+    sleep 0.3
+    i=$((i+1))
+  done
+fi
+
+# GNOME Shell 会话（Ubuntu 优先 ubuntu，CentOS/Rocky 优先 gnome-classic，其余回退 gnome）
+if ! proc_alive gnome-shell && ! proc_alive gnome-session-binary && ! proc_alive gnome-session-b; then
+  SESSION=gnome
+  if [ -f /usr/share/gnome-session/sessions/ubuntu.session ]; then
+    SESSION=ubuntu
+  elif [ -f /usr/share/gnome-session/sessions/gnome-classic.session ]; then
+    SESSION=gnome-classic
+  fi
+  if command -v gnome-session >/dev/null 2>&1; then
+    nohup dbus-run-session -- gnome-session --session="$SESSION" >/var/log/706-gnome.log 2>&1 < /dev/null &
+  fi
+fi
+
+# VNC 服务（x11vnc 只监听本机，由 websockify 转成 WebSocket）
+if ! proc_alive x11vnc; then
+  nohup x11vnc -display :1 -nopw -forever -shared -rfbport 5900 -noxdamage -quiet >/var/log/706-vnc.log 2>&1 < /dev/null &
+  i=0
+  while [ $i -lt 50 ]; do
+    if port_open 5900; then break; fi
+    sleep 0.3
+    i=$((i+1))
+  done
+fi
+
+if ! port_open 6080; then
+  nohup websockify --web=/usr/share/novnc 0.0.0.0:6080 127.0.0.1:5900 >/var/log/706-novnc.log 2>&1 < /dev/null &
+fi
