@@ -111,6 +111,8 @@ def init_db() -> None:
             connection.execute(text("ALTER TABLE instances ADD COLUMN retain_until DATETIME"))
         if "needs_recreate" not in columns:
             connection.execute(text("ALTER TABLE instances ADD COLUMN needs_recreate BOOLEAN DEFAULT 0"))
+        if "gpu_allocations" not in columns:
+            connection.execute(text("ALTER TABLE instances ADD COLUMN gpu_allocations JSON DEFAULT '[]'"))
 
     jupyter_columns = [
         name for name in ("jupyter_port", "jupyter_enabled", "jupyter_token") if name in columns

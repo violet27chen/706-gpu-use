@@ -63,11 +63,17 @@ class MountItem(BaseModel):
     readonly: bool = False
 
 
+class GpuSpecRequest(BaseModel):
+    profile_id: str = Field(min_length=1, max_length=64)
+    count: int = Field(ge=1, le=32)
+
+
 class CreateInstanceRequest(BaseModel):
     name: str = Field(min_length=1, max_length=64, pattern=r"^[A-Za-z0-9-]+$")
     note: str = Field(default="", max_length=512)
     image: str = Field(min_length=1, max_length=255)
     gpu_ids: List[int] = Field(default_factory=list)
+    gpu_requests: List[GpuSpecRequest] = Field(default_factory=list)
     gpu_shared: bool = True
     cpu_limit: int = Field(default=0, ge=0, le=256)
     memory_limit_gb: int = Field(default=0, ge=0, le=2048)

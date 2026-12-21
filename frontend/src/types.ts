@@ -34,6 +34,43 @@ export interface GpuOccupant {
   shared?: boolean
   idle_minutes?: number
   kind?: 'instance' | 'job'
+  memory_gb?: number
+  model_name?: string
+}
+
+export interface GpuSliceInfo {
+  instance_id: number
+  instance: string
+  username: string
+  display_name?: string
+  profile_id: string
+  model_name: string
+  memory_gb: number
+}
+
+export interface VgpuProfile {
+  id: string
+  label: string
+  short_name: string
+  model_name: string
+  memory_gb: number
+  memory_mb: number
+  is_full_card: boolean
+  max_count_for_instance: number
+  total_slices_available: number
+}
+
+export interface GpuAllocation {
+  physical_gpu_id: number
+  profile_id: string
+  model_name: string
+  memory_gb: number
+  memory_mb: number
+}
+
+export interface GpuRequestItem {
+  profile_id: string
+  count: number
 }
 
 export interface GpuProcess {
@@ -59,6 +96,10 @@ export interface Gpu {
   exclusive?: boolean
   shared_only?: boolean
   occupants: GpuOccupant[]
+  total_gb?: number
+  allocated_gb?: number
+  free_gb?: number
+  slices?: GpuSliceInfo[]
 }
 
 export interface GpuHistorySample {
@@ -115,6 +156,8 @@ export interface SystemAlert {
 export interface GpuResponse {
   available: boolean
   docker_available: boolean
+  vgpu_enabled?: boolean
+  vgpu_profiles?: VgpuProfile[]
   gpus: Gpu[]
   system?: SystemMetrics
   alerts?: SystemAlert[]
@@ -145,6 +188,8 @@ export interface Instance {
   image: string
   icon_key?: string
   gpu_ids: number[]
+  gpu_allocations?: GpuAllocation[]
+  gpu_summary?: string
   gpu_shared?: boolean
   cpu_limit?: number
   memory_limit_gb?: number

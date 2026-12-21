@@ -9,12 +9,19 @@ function buildPrompt(instance: Instance, host: string, panelHost: string): strin
   const keyName = (instance.name || 'instance').toLowerCase().replace(/[^a-z0-9_-]/g, '-')
   const sshDashP = port === 22 ? '' : ` -p ${port}`
   const gpuCount = instance.gpu_ids?.length ?? 0
-  const gpuMode = gpuCount > 0 ? (instance.gpu_shared ? '共享' : '独占') : '纯 CPU'
+  const gpuMode = gpuCount > 0 ? (instance.gpu_shared ? '切分/共享' : '独占整卡') : '纯 CPU'
   const deviceIds = Array.from({ length: gpuCount }, (_, i) => i).join(',')
+  const vgpuDetail = instance.gpu_summary
+    ? `${instance.gpu_summary}（${gpuMode}，容器内编号为 ${deviceIds}，已启用显存上限与型号映射，实际以 nvidia-smi 为准）`
+    : ''
   const gpuSummary =
     gpuCount > 0
-      ? `${gpuCount} 张 GPU（${gpuMode}，容器内编号通常为 ${deviceIds}，实际以 nvidia-smi 为准）`
+      ? vgpuDetail || `${gpuCount} 张 GPU（${gpuMode}，容器内编号通常为 ${deviceIds}，实际以 nvidia-smi 为准）`
       : '纯 CPU 实例'
+  const vgpuLimitHint =
+    instance.gpu_allocations && instance.gpu_allocations.length > 0
+      ? `（注意：本实例已按虚拟 GPU 规格 ${instance.gpu_summary || ''} 限制每卡显存上限，请按对应显存容量合理设置 batch size 与显存占用，避免触发 CUDA OOM）`
+      : ''
   const multiGpuBlock =
     gpuCount > 1
       ? `
@@ -33,7 +40,7 @@ function buildPrompt(instance: Instance, host: string, panelHost: string): strin
         ? `
 
 【GPU 使用要求】
-本实例分配了 1 张 GPU。执行训练/推理前先用 nvidia-smi 确认 GPU 正常可见，确保任务实际跑在 GPU 上而不是退化到 CPU；任务启动后用 nvidia-smi 复核显存与利用率。`
+本实例分配了 1 张 GPU${vgpuLimitHint}。执行训练/推理前先用 nvidia-smi 确认 GPU 型号与显存上限，确保任务实际跑在 GPU 上而不是退化到 CPU；任务启动后用 nvidia-smi 复核显存与利用率。`
         : ''
   return String.raw`你正在通过 SSH 协助我操作一台远程 GPU 实例。请一站式完成“连通性检查 → 准备密钥 → 引导免密接入 → 验证免密”，不要每完成一小步就停下来问“是否继续下一步”；只有确实需要我操作、需要我提供信息或需要我确认时再提问，并一次说清楚。
 
@@ -135,8 +142,9 @@ export function AiPromptModal({ instance, onClose }: { instance: Instance; onClo
   return (
     <Modal title="AI 提示词接入" onClose={onClose} width="max-w-3xl">
       <div className="space-y-3">
-        <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+        <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
           <Info label="实例" value={instance.name} />
+          <Info label="算力" value={instance.gpu_summary || (instance.gpu_ids.length ? `${instance.gpu_ids.length}× GPU` : '纯 CPU')} />
           <Info label="用户名" value={instance.ssh_user || 'root'} />
           <Info label="IP" value={host} />
           <Info label="端口" value={String(instance.ssh_port)} />

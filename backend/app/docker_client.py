@@ -16,7 +16,7 @@ from docker.models.containers import Container
 from docker.types import DeviceRequest, Ulimit
 from sqlalchemy.orm import Session
 
-from . import config
+from . import config, vgpu
 from .models import Instance
 
 LABEL_MANAGED = "workshop706.managed"
@@ -538,6 +538,27 @@ if [ -x /usr/sbin/sshd ]; then
       chown "$SSH_USER":"$SSH_USER" /data 2>/dev/null || true
     fi
     touch /etc/706-credentials 2>/dev/null || true
+  fi
+  # 启用 706 vGPU 显存切分与型号改写（先用 /bin/true 验证 glibc 兼容，避免阻塞旧系统启动）
+  if [ -n "$VGPU_SPECS" ] && [ -f /usr/local/lib/lib706vgpu.so ]; then
+    if LD_PRELOAD=/usr/local/lib/lib706vgpu.so /bin/true 2>/dev/null; then
+      grep -qxF '/usr/local/lib/lib706vgpu.so' /etc/ld.so.preload 2>/dev/null || echo '/usr/local/lib/lib706vgpu.so' >> /etc/ld.so.preload
+      mkdir -p /etc/profile.d
+      printf 'export VGPU_SPECS="%s"\n' "$VGPU_SPECS" > /etc/profile.d/706-vgpu.sh
+      chmod 644 /etc/profile.d/706-vgpu.sh 2>/dev/null || true
+      grep -v '^VGPU_SPECS=' /etc/environment 2>/dev/null > /etc/environment.tmp || true
+      printf 'VGPU_SPECS="%s"\n' "$VGPU_SPECS" >> /etc/environment.tmp
+      mv /etc/environment.tmp /etc/environment 2>/dev/null || true
+      for rc in /etc/bash.bashrc /etc/bashrc /root/.bashrc; do
+        if [ -f "$rc" ]; then
+          grep -v '^export VGPU_SPECS=' "$rc" > "${rc}.706tmp" 2>/dev/null && mv "${rc}.706tmp" "$rc" || true
+          printf 'export VGPU_SPECS="%s"\n' "$VGPU_SPECS" >> "$rc"
+        fi
+      done
+      log "vGPU interposer active: $VGPU_SPECS"
+    else
+      log "vGPU interposer skipped (glibc incompatible)"
+    fi
   fi
   mkdir -p /run/sshd /var/run/sshd /etc/ssh/sshd_config.d
   # Include /etc/ssh/sshd_config.d/*.conf 在 Ubuntu 配置顶部生效，00- 前缀优先于 cloud-init 等覆盖项
@@ -1154,6 +1175,7 @@ def create_container(
     shm_size_gb: int = 0,
     devices: Optional[List[str]] = None,
     mounts: Optional[List[Dict[str, Any]]] = None,
+    gpu_allocations: Optional[List[Dict[str, Any]]] = None,
 ) -> Container:
     if not ip_address:
         raise RuntimeError("实例缺少内网 IP，无法创建容器")
@@ -1179,6 +1201,7 @@ def create_container(
         "DESKTOP_PORT": str(config.INSTANCE_DESKTOP_PORT),
     }
     device_requests = None
+    volumes = _build_common_volumes(host_dir, mounts)
     if gpu_ids:
         environment["NVIDIA_VISIBLE_DEVICES"] = ",".join(str(g) for g in gpu_ids)
         # 开放全部驱动能力（compute/utility/video/graphics/display），支持硬解与 MuJoCo/EGL/RViz
@@ -1190,6 +1213,11 @@ def create_container(
                 capabilities=[["gpu"]],
             )
         ]
+        specs_env = vgpu.build_vgpu_specs_env(gpu_allocations or [])
+        host_lib = vgpu.host_vgpu_lib_path()
+        if specs_env and host_lib:
+            environment["VGPU_SPECS"] = specs_env
+            volumes[host_lib] = {"bind": vgpu.VGPU_CONTAINER_LIB_PATH, "mode": "ro"}
 
     client = get_client()
     networking_config = {
@@ -1206,7 +1234,7 @@ def create_container(
         "network": config.INSTANCE_NETWORK,
         "networking_config": networking_config,
         "dns": list(config.INSTANCE_DNS),
-        "volumes": _build_common_volumes(host_dir, mounts),
+        "volumes": volumes,
         "labels": labels,
         "cap_add": ["NET_ADMIN"] if desktop_enabled else None,
         "working_dir": "/",

@@ -1030,15 +1030,29 @@ export function InstancesPage({
                 </td>
                 <td
                   className="mono whitespace-nowrap px-4 py-3 text-[11px]"
-                  title={instance.gpu_ids.length ? instance.gpu_ids.map((g) => `GPU ${g}`).join(' · ') : '纯 CPU 实例'}
+                  title={
+                    instance.gpu_allocations && instance.gpu_allocations.length > 0
+                      ? instance.gpu_allocations
+                          .map((a) => `${a.model_name} (${a.memory_gb}GB) → 物理 GPU ${a.physical_gpu_id}`)
+                          .join('\n')
+                      : instance.gpu_ids.length
+                        ? instance.gpu_ids.map((g) => `GPU ${g}`).join(' · ')
+                        : '纯 CPU 实例'
+                  }
                 >
-                  {(instance.status !== 'running' || !instance.gpu_ids.some((id) => gpuMap.has(id))) && (
-                    <div>
-                      {instance.gpu_ids.length ? `GPU ${instance.gpu_ids.join(',')}` : '纯 CPU'}
-                      {instance.gpu_shared && instance.gpu_ids.length > 0 && (
-                        <span className="ml-1 rounded-full border border-ok/50 px-1 text-[9px] text-ok">共享</span>
-                      )}
+                  {instance.gpu_summary ? (
+                    <div className="mb-1 text-[11px] font-medium text-fg">
+                      {instance.gpu_summary}
                     </div>
+                  ) : (
+                    (instance.status !== 'running' || !instance.gpu_ids.some((id) => gpuMap.has(id))) && (
+                      <div>
+                        {instance.gpu_ids.length ? `GPU ${instance.gpu_ids.join(',')}` : '纯 CPU'}
+                        {instance.gpu_shared && instance.gpu_ids.length > 0 && (
+                          <span className="ml-1 rounded-full border border-ok/50 px-1 text-[9px] text-ok">共享</span>
+                        )}
+                      </div>
+                    )
                   )}
                   <GpuChips instance={instance} gpuMap={gpuMap} />
                   {((instance.cpu_limit ?? 0) > 0 || (instance.memory_limit_gb ?? 0) > 0 || (instance.shm_size_gb ?? 0) > 0) && (
@@ -1177,10 +1191,18 @@ export function InstancesPage({
                   <span className="shrink-0 text-muted">GPU</span>
                   <span
                     className="mono whitespace-nowrap text-right text-fg"
-                    title={instance.gpu_ids.length ? instance.gpu_ids.map((g) => `GPU ${g}`).join(' · ') : undefined}
+                    title={
+                      instance.gpu_allocations && instance.gpu_allocations.length > 0
+                        ? instance.gpu_allocations
+                            .map((a) => `${a.model_name} (${a.memory_gb}GB) → GPU ${a.physical_gpu_id}`)
+                            .join(' · ')
+                        : instance.gpu_ids.length
+                          ? instance.gpu_ids.map((g) => `GPU ${g}`).join(' · ')
+                          : undefined
+                    }
                   >
-                    {instance.gpu_ids.length ? `GPU ${instance.gpu_ids.join(',')}` : '纯 CPU'}
-                    {instance.gpu_shared && instance.gpu_ids.length > 0 && (
+                    {instance.gpu_summary || (instance.gpu_ids.length ? `GPU ${instance.gpu_ids.join(',')}` : '纯 CPU')}
+                    {!instance.gpu_summary && instance.gpu_shared && instance.gpu_ids.length > 0 && (
                       <span className="ml-1 rounded-full border border-ok/50 px-1 text-[9px] text-ok">共享</span>
                     )}
                   </span>

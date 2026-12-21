@@ -26,21 +26,22 @@ MCP_PROTOCOL_VERSION = "2025-03-26"
 
 MCP_BASE_INSTRUCTIONS = (
     "你已通过 MCP 接入 706 工坊算力平台。"
-    "1) 每次创建实例、启动实例或在实例内运行训练/推理等重任务前，必须先调用 get_gpus 与 get_system_metrics 检查显存、CPU 与内存余量，避免 GPU 过载或系统 OOM。"
-    "2) 若已有 expired（14 天到期保留期）或 stopped 的同类实例，优先用 renew_instance 原地复原而非重复新建。"
-    "3) 多卡实例运行训练/推理时默认充分利用全部已分配 GPU（如 torchrun --nproc_per_node=N 或 YOLO device=0,1,...），启动后用 nvidia-smi 复核各卡利用率。"
-    "4) 严格使用用户明确指定的数据集路径与配置文件进行训练或微调，严禁自行猜测、替换、下载或回退到默认示例数据集（如 coco128、MNIST、随机合成假数据等）；若用户未提供数据路径或路径不存在，必须先停止并向用户确认。"
-    "5) 代码、权重与日志统一保存在 /data，公共数据集直接读取 /datasets；自定义训练脚本默认每步/每轮追加写入 /data/loss.jsonl 或调用 push_instance_loss 以便平台实时展示 Loss 曲线。"
-    "6) 支持实例共创与零停机转移：创建者可通过 add_collaborator/approve_collaborator/remove_collaborator 管理共创成员与审批合作申请，其他成员可通过 request_collaboration 申请加入他人实例共创；转移实例使用 transfer_instance（不重启容器）。"
+    "1) 每次创建实例、启动实例或在实例内运行训练/推理等重任务前，必须先调用 get_gpus 与 get_system_metrics 检查每张物理卡剩余显存（free_gb）、可选虚拟 GPU 规格（vgpu_profiles）以及 CPU/内存余量，避免 GPU 过载或系统 OOM。"
+    "2) 平台支持单卡显存切分与按 GPU 型号选卡：创建实例优先使用 gpu_requests（从 get_gpus 返回的 vgpu_profiles 中选 profile_id 与张数，如 rtx3050-6g / rtx4060-8g / rtx3060-12g / rtx4060ti-16g / rtx4090d-24g，支持混选，自动装箱且不可超过宿主机剩余容量），容器内 nvidia-smi 与 PyTorch 将按所选型号与显存上限运行；仅在需要指定物理卡号时才传 gpu_ids。"
+    "3) 若已有 expired（14 天到期保留期）或 stopped 的同类实例，优先用 renew_instance 原地复原而非重复新建。"
+    "4) 多卡实例运行训练/推理时默认充分利用全部已分配 GPU（如 torchrun --nproc_per_node=N 或 YOLO device=0,1,...），启动后用 nvidia-smi 复核各卡利用率与显存上限。"
+    "5) 严格使用用户明确指定的数据集路径与配置文件进行训练或微调，严禁自行猜测、替换、下载或回退到默认示例数据集（如 coco128、MNIST、随机合成假数据等）；若用户未提供数据路径或路径不存在，必须先停止并向用户确认。"
+    "6) 代码、权重与日志统一保存在 /data，公共数据集直接读取 /datasets；自定义训练脚本默认每步/每轮追加写入 /data/loss.jsonl 或调用 push_instance_loss 以便平台实时展示 Loss 曲线。"
+    "7) 支持实例共创与零停机转移：创建者可通过 add_collaborator/approve_collaborator/remove_collaborator 管理共创成员与审批合作申请，其他成员可通过 request_collaboration 申请加入他人实例共创；转移实例使用 transfer_instance（不重启容器）。"
 )
 
 MCP_ADMIN_INSTRUCTIONS = (
-    "7) 【管理员权限】当前账号为平台管理员，可跨账号管理全体成员实例、不受个人实例与 GPU 配额限制、可使用 transfer_instance 无停机免配额划转实例、可管理任意实例的共创成员与审批，并可调用 admin_list_users 与 admin_get_logs 查看成员配额及审计日志。"
+    "8) 【管理员权限】当前账号为平台管理员，可跨账号管理全体成员实例、不受个人实例与 GPU 配额限制、可使用 transfer_instance 无停机免配额划转实例、可管理任意实例的共创成员与审批，并可调用 admin_list_users 与 admin_get_logs 查看成员配额及审计日志。"
     "对非自己名下的他人实例执行停止、重启、修改、执行命令、转移或变更共创成员前，必须先向管理员明确汇报实例名、归属人及当前运行状态并征得确认，避免误中断他人任务。"
 )
 
 MCP_USER_INSTRUCTIONS = (
-    "7) 【普通成员权限】当前账号为普通成员，可管理自己名下及已加入共创的实例（查看其他未加入实例为只读）；可对他人实例发起 request_collaboration 申请合作，也可将自己名下实例通过 list_user_choices 与 transfer_instance 移交给队友（受目标成员配额限制）。"
+    "8) 【普通成员权限】当前账号为普通成员，可管理自己名下及已加入共创的实例（查看其他未加入实例为只读）；可对他人实例发起 request_collaboration 申请合作，也可将自己名下实例通过 list_user_choices 与 transfer_instance 移交给队友（受目标成员配额限制）。"
 )
 
 MCP_TOOLS: List[Dict[str, Any]] = [
@@ -51,7 +52,7 @@ MCP_TOOLS: List[Dict[str, Any]] = [
     },
     {
         "name": "get_gpus",
-        "description": "查看宿主机所有物理 GPU 的实时显存、利用率、温度、功耗与共享占用人。创建实例或启动重任务前必须先调用。",
+        "description": "查看宿主机所有物理 GPU 的实时显存、利用率、温度、功耗、切片明细（free_gb/slices）以及可选虚拟 GPU 规格列表（vgpu_profiles，含各型号当前最多可分配张数）。创建实例或启动重任务前必须先调用。",
         "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
     },
     {
@@ -82,18 +83,31 @@ MCP_TOOLS: List[Dict[str, Any]] = [
     },
     {
         "name": "create_instance",
-        "description": "创建新的 GPU 算力实例。调用前必须先调用 get_gpus 与 get_system_metrics 确认资源充足；默认开启共享显卡（gpu_shared=true），租期支持 1~3650 天。",
+        "description": "创建新的 GPU 算力实例。调用前必须先调用 get_gpus 与 get_system_metrics 确认资源充足；推荐传 gpu_requests 按 GPU 型号与数量自动装箱切分（支持单卡切给多实例且改写容器内型号与显存上限），也可传 gpu_ids 手动指定物理卡号。租期支持 1~3650 天。",
         "inputSchema": {
             "type": "object",
             "properties": {
                 "name": {"type": "string", "description": "实例名（仅字母、数字、连字符），例如 yolo-train"},
                 "image": {"type": "string", "description": "镜像引用（从 list_images 的 image_ref 获取）"},
+                "gpu_requests": {
+                    "type": "array",
+                    "description": "推荐：按虚拟 GPU 型号与张数申请（profile_id 从 get_gpus 的 vgpu_profiles 获取，如 rtx3050-6g / rtx4060-8g / rtx3060-12g / rtx4060ti-16g / rtx4090d-24g），支持混选，自动装箱并校验不超过宿主机剩余容量",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "profile_id": {"type": "string", "description": "虚拟 GPU 规格 ID"},
+                            "count": {"type": "integer", "minimum": 1, "maximum": 32, "description": "申请张数"},
+                        },
+                        "required": ["profile_id", "count"],
+                        "additionalProperties": False,
+                    },
+                },
                 "gpu_ids": {
                     "type": "array",
                     "items": {"type": "integer"},
-                    "description": "分配的 GPU 编号列表，例如 [0, 1, 2, 3]",
+                    "description": "可选（手动模式）：直接指定物理 GPU 编号列表，例如 [0, 1]；与 gpu_requests 同时传入时优先使用 gpu_requests",
                 },
-                "gpu_shared": {"type": "boolean", "default": True, "description": "是否共享显卡，默认 true"},
+                "gpu_shared": {"type": "boolean", "default": True, "description": "手动指定 gpu_ids 时是否共享显卡，默认 true"},
                 "duration_days": {"type": "integer", "default": 7, "minimum": 1, "maximum": 3650, "description": "租期天数，默认 7，最长 3650（10 年）"},
                 "cpu_limit": {"type": "integer", "default": 0, "description": "CPU 核数上限，0 表示不限"},
                 "memory_limit_gb": {"type": "integer", "default": 0, "description": "内存上限（GB），0 表示不限"},
@@ -423,7 +437,7 @@ async def mcp_rpc(
             {
                 "protocolVersion": client_ver if client_ver in ("2024-11-05", "2025-03-26", "2025-06-18") else MCP_PROTOCOL_VERSION,
                 "capabilities": {"tools": {"listChanged": False}},
-                "serverInfo": {"name": "706-compute", "version": "1.4.0"},
+                "serverInfo": {"name": "706-compute", "version": "1.5.0"},
                 "instructions": MCP_BASE_INSTRUCTIONS + (MCP_ADMIN_INSTRUCTIONS if current_user.role == "admin" else MCP_USER_INSTRUCTIONS),
             },
         )

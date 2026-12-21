@@ -6,7 +6,7 @@ from typing import Any, Dict, List
 from fastapi import APIRouter, Depends
 from sqlalchemy.orm import Session
 
-from .. import docker_client, monitor, system_metrics
+from .. import docker_client, monitor, system_metrics, vgpu
 from ..auth import get_current_user
 from ..database import get_db
 from ..gpu import collect_gpus, list_host_devices
@@ -31,9 +31,15 @@ def list_gpus(db: Session = Depends(get_db), current_user: User = Depends(get_cu
             if instance.idle_since and instance.status == "running"
             else 0
         )
+        alloc_map: Dict[int, Dict[str, Any]] = {}
+        if isinstance(instance.gpu_allocations, list):
+            for a in instance.gpu_allocations:
+                if isinstance(a, dict) and a.get("physical_gpu_id") is not None:
+                    alloc_map[int(a["physical_gpu_id"])] = a
         for gpu_id in instance.gpu_ids or []:
             if not instance.gpu_shared:
                 exclusive_set.add(gpu_id)
+            alloc = alloc_map.get(gpu_id)
             occupancy.setdefault(gpu_id, []).append(
                 {
                     "username": owner.username,
@@ -43,21 +49,32 @@ def list_gpus(db: Session = Depends(get_db), current_user: User = Depends(get_cu
                     "shared": bool(instance.gpu_shared),
                     "idle_minutes": idle_min,
                     "kind": "instance",
+                    "memory_gb": int(alloc["memory_gb"]) if alloc and alloc.get("memory_gb") else 0,
+                    "model_name": str(alloc.get("model_name") or "") if alloc else "",
                 }
             )
 
+    mem_state = vgpu.compute_gpu_memory_state(db, gpus)
+    profiles = vgpu.available_profiles(db, gpus)
 
     result = []
     for gpu in gpus:
-        holders = occupancy.get(gpu["index"], [])
-        shared_only = bool(holders) and gpu["index"] not in exclusive_set
+        idx = gpu["index"]
+        holders = occupancy.get(idx, [])
+        ms = mem_state.get(idx, {})
+        is_exclusive = (idx in exclusive_set) or bool(ms.get("exclusive"))
+        shared_only = bool(holders) and not is_exclusive
         result.append(
             {
                 **gpu,
                 "occupied": bool(holders),
-                "exclusive": gpu["index"] in exclusive_set,
+                "exclusive": is_exclusive,
                 "shared_only": shared_only,
                 "occupants": holders,
+                "total_gb": int(ms.get("total_gb") or 0),
+                "allocated_gb": int(ms.get("allocated_gb") or 0),
+                "free_gb": int(ms.get("free_gb") or 0),
+                "slices": ms.get("slices", []),
             }
         )
 
@@ -66,6 +83,8 @@ def list_gpus(db: Session = Depends(get_db), current_user: User = Depends(get_cu
     return {
         "available": bool(gpus),
         "docker_available": docker_client.docker_available(),
+        "vgpu_enabled": bool(vgpu.host_vgpu_lib_path()),
+        "vgpu_profiles": profiles,
         "gpus": result,
         "system": snapshot["system"],
         "thresholds": snapshot["thresholds"],

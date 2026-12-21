@@ -317,19 +317,21 @@ description: 操作 706 工坊算力平台（查看 GPU 与监控、创建/启�
 
 ```sh
 /root/workspace/skills/706compute/platform_api.sh GET /api/gpus
-/root/workspace/skills/706compute/platform_api.sh POST /api/instances '{{"name":"train-1","image":"...","gpu_ids":[0],"ssh_user":"root","ssh_password":"...","desktop_enabled":false,"note":""}}'
+/root/workspace/skills/706compute/platform_api.sh POST /api/instances '{{"name":"train-1","image":"...","gpu_requests":[{{"profile_id":"rtx3060-12g","count":1}}],"ssh_user":"root","ssh_password":"...","desktop_enabled":false,"note":""}}'
 ```
 
 ## 常用能力清单
 
 ### 1. 系统概览与 GPU 监控（任务前必查）
-- 查看 GPU 状态、显存余量与占用：`GET /api/gpus`
+- 查看 GPU 物理状态、每卡剩余可切显存（`free_gb`/`slices`）及可选虚拟 GPU 规格（`vgpu_profiles`）：`GET /api/gpus`
 - 查看系统 CPU / 内存 / 磁盘指标与预警：`GET /api/system/metrics`
 - 查看宿主机外设（摄像头/串口/CAN）：`GET /api/gpus/devices`
 
-### 2. 算力实例管理、租期续期与容器内执行命令
-- 列出所有实例（含 `can_manage`、状态 `running/stopped/expired`、`expires_at`/`retain_until`）：`GET /api/instances`
-- 创建实例：`POST /api/instances`（默认 `gpu_shared: true`，支持 `duration_days` 1~3650 天/最长 10 年；到期停机保留 14 天可原地复原，超期连同 `/data` 自动删除；Ubuntu / CentOS 7 / Rocky Linux 9 支持 `desktop_enabled: true`）
+### 2. 算力实例管理、虚拟 GPU 切分、租期续期与容器内执行命令
+- 列出所有实例（含 `can_manage`、`gpu_summary`/`gpu_allocations`、状态 `running/stopped/expired`、`expires_at`/`retain_until`）：`GET /api/instances`
+- 创建实例：`POST /api/instances`
+  - **按 GPU 型号与数量选卡（推荐）**：传 `gpu_requests: [{{"profile_id":"rtx3060-12g","count":1}}]`（可用 `profile_id` 见 `GET /api/gpus` 的 `vgpu_profiles`，如 `rtx3050-6g` / `rtx4060-8g` / `rtx3060-12g` / `rtx4060ti-16g` / `rtx4090d-24g`，支持混选，自动装箱且不可超宿主机容量；单张物理卡可切分给多实例，容器内 `nvidia-smi` 与 PyTorch 会显示对应虚拟型号与显存上限）；如需手动指定物理卡号仍可传 `gpu_ids`。
+  - 租期 `duration_days` 支持 `1~3650` 天（最长 10 年）；到期停机保留 14 天可原地复原，超期连同 `/data` 自动删除；Ubuntu 22.04/24.04、CentOS 7、Rocky Linux 9 支持 `desktop_enabled: true`。
 - **续期 / 到期原地复原**：`POST /api/instances/{{id}}/renew`（Body：`{{"days":7,"start_after":true}}`，总剩余时长上限 10 年；`expired` 实例可直接复原启动，无需重建）
 - **在实例内直接执行命令（无需 SSH）**：`POST /api/instances/{{id}}/exec`（Body：`{{"command":"nvidia-smi","workdir":"/data","timeout":60}}`，长任务用 `nohup ... > /data/run.log 2>&1 &` 后台运行）
 - 修改实例配置：`PATCH /api/instances/{{id}}`
@@ -357,7 +359,7 @@ description: 操作 706 工坊算力平台（查看 GPU 与监控、创建/启�
 - 修改昵称/用户名：`PATCH /api/auth/me`
 {admin_section}
 ## 任务前资源检查与安全规范
-1. **任务前必查系统状态**：每次创建/启动/复原实例或运行训练、推理、编译、下载等重任务前，必须先调用 `GET /api/gpus` 和 `GET /api/system/metrics`，检查 GPU 显存余量/利用率、CPU 负载、可用内存及磁盘空间，合理控制 batch size / `num_workers` / 资源上限，避免 GPU 过载、CPU 过载或内存 OOM（137）；资源紧张或有预警时先向用户汇报再执行。
+1. **任务前必查系统状态**：每次创建/启动/复原实例或运行训练、推理、编译、下载等重任务前，必须先调用 `GET /api/gpus` 和 `GET /api/system/metrics`，检查各卡剩余可切显存（`free_gb`）、`vgpu_profiles` 剩余张数、CPU 负载、可用内存及磁盘空间；按任务实际显存需求选择合适虚拟 GPU 型号（避免小任务占满整卡），并合理控制 batch size / `num_workers`，避免 GPU OOM 或系统 OOM（137）；资源紧张或有预警时先向用户汇报再执行。
 2. **优先复原而非重复新建**：已有 `expired`（保留期内）或 `stopped` 的同类实例时，优先通过 `/renew` 或 `/start` 原地复原。
 3. 执行**销毁实例、删除文件、删除镜像、删除成员、停止他人实例**等破坏性操作前，必须先列出目标名称并请用户明确确认。
 4. **严格使用用户提供的数据训练**：执行训练、微调或评估任务时，必须严格使用用户明确指定的数据集路径与配置，严禁自行猜测、替换、下载或回退到默认示例数据集（如 coco128、MNIST、随机合成假数据等）；若未提供或路径不存在，先停下向用户确认。
@@ -385,8 +387,8 @@ description: 操作 706 工坊算力平台（查看 GPU 与监控、创建/启�
         f"你已直接接入 **706 工坊算力平台**，当前绑定账号为 `{username}`（角色：{role_label}），"
         "平台接口地址与用户权限令牌已通过环境变量 `PLATFORM_API_URL` 和 `PLATFORM_API_TOKEN` 自动注入，无需用户再单独授权。\n\n"
         "## 你可以直接完成的平台操作\n"
-        "- **GPU 与系统监控**：查询实时 GPU 利用率、显存、温度、占用人以及 CPU/内存/磁盘指标。\n"
-        "- **算力实例管理**：查看实例列表、创建新实例、启动/停止/重启/修改配置或销毁实例。\n"
+        "- **GPU 与系统监控**：查询实时 GPU 利用率、显存、温度、剩余可切显存（vGPU 规格）以及 CPU/内存/磁盘指标。\n"
+        "- **算力实例管理**：按 GPU 型号与数量创建实例（支持单卡显存切分）、启停/重启/续期复原、实例共创、零停机转移、容器内执行命令及查看训练 Loss。\n"
         "- **镜像管理**：浏览公共/私有镜像库、拉取新镜像、将实例打包为镜像。\n"
         "- **文件存储管理**：浏览个人文件目录、新建文件夹、移动/复制/重命名/解压或删除文件。\n"
         f"{admin_cap_line}\n"

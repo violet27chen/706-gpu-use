@@ -85,15 +85,17 @@ POST / PATCH 请求请附加 \`-H "Content-Type: application/json"\` 并传入 J
 ## 平台能力清单
 
 ### 1. GPU 与系统监控（任务前必查）
-- 查看 GPU 状态、显存余量、温度与占用人：\`GET /api/gpus\`
+- 查看 GPU 状态、每卡剩余可分配显存（\`free_gb\`/\`slices\`）、可选虚拟 GPU 规格（\`vgpu_profiles\`）、温度与占用人：\`GET /api/gpus\`
 - 查看宿主机 CPU 负载 / 可用内存 / 磁盘余量与系统预警：\`GET /api/system/metrics\`
 - 查看宿主机可用外设（摄像头 / 串口 / CAN）：\`GET /api/gpus/devices\`
 
-### 2. 算力实例管理、租期续期与容器内执行命令
-- 列出实例（含 \`can_manage\`、独立 IP、SSH 信息、状态 \`running/stopped/expired/initializing/error\` 及 \`expires_at\` / \`retain_until\` / \`expires_in_seconds\` / \`retain_in_seconds\`）：\`GET /api/instances\`
+### 2. 算力实例管理、虚拟 GPU 切分、租期续期与容器内执行命令
+- 列出实例（含 \`can_manage\`、\`gpu_summary\`/\`gpu_allocations\`、独立 IP、SSH 信息、状态 \`running/stopped/expired/initializing/error\` 及 \`expires_at\` / \`retain_until\` / \`expires_in_seconds\` / \`retain_in_seconds\`）：\`GET /api/instances\`
 - 创建实例：\`POST /api/instances\`
-  - Body 示例：\`{"name":"train-1","image":"...","gpu_ids":[0],"gpu_shared":true,"duration_days":7,"cpu_limit":0,"memory_limit_gb":0,"shm_size_gb":0,"ssh_user":"root","ssh_password":"...","desktop_enabled":false,"note":""}\`
-  - **共享显卡默认开启**（\`gpu_shared: true\`），多任务共享同一张 GPU 时务必评估显存余量；如需独占才设为 \`false\`。
+  - **推荐：按虚拟 GPU 型号与数量申请（支持单卡显存切分）**：
+    Body 示例：\`{"name":"train-1","image":"...","gpu_requests":[{"profile_id":"rtx3060-12g","count":1}],"duration_days":7,"cpu_limit":0,"memory_limit_gb":0,"shm_size_gb":0,"ssh_user":"root","ssh_password":"...","desktop_enabled":false,"note":""}\`
+    - 可用 \`profile_id\` 及剩余可分配张数从 \`GET /api/gpus\` 的 \`vgpu_profiles\` 读取（例如 4×24GB 宿主机提供 \`rtx3050-6g\`、\`rtx4060-8g\`、\`rtx3060-12g\`、\`rtx4060ti-16g\`、\`rtx4090d-24g\`），支持混选，后端自动装箱并严格校验不超过宿主机容量；单张物理卡可切分给多个实例，容器内 \`nvidia-smi\` 与 PyTorch 会按所选型号与显存上限生效。
+    - 如需手动指定物理卡号，仍可传 \`gpu_ids: [0]\` 与 \`gpu_shared: true\`。
   - **使用时长**：\`duration_days\` 默认 \`7\` 天，支持手动设置 \`1 ~ 3650\` 天（最长 10 年）；实例到期后自动停机进入 \`expired\` 状态，容器内环境与 \`/data\` 目录保留 **14 天**，超过 14 天未复原将自动销毁容器并**连同 \`/data\` 目录一并删除**。
   - **Web 桌面**：Ubuntu 22.04 / 24.04、CentOS 7、Rocky Linux 9（CentOS 9 兼容）支持开启 \`desktop_enabled: true\`（自动切换预装 GNOME Web 桌面镜像）。
 - **续期与到期原地复原（无需重建实例）**：\`POST /api/instances/{id}/renew\`
@@ -138,7 +140,7 @@ POST / PATCH 请求请附加 \`-H "Content-Type: application/json"\` 并传入 J
 
 ## 任务前资源检查与防过载规范（必须遵守）
 每次**创建实例、启动/复原实例，或在实例内启动训练、推理、编译、数据预处理、大文件下载等重负载任务之前**，必须先调用 \`GET /api/gpus\` 和 \`GET /api/system/metrics\` 核查系统实时状态：
-1. **防止 GPU 过载与显存 OOM**：检查目标 GPU 的剩余显存（\`memory_total - memory_used\`）、利用率、温度及共享占用人；优先选择空闲或剩余显存充足的显卡。共享显卡运行时主动评估并控制 batch size / 显存占比（如 vLLM \`--gpu-memory-utilization\`、PyTorch 梯度累积等），严禁往显存已接近打满的卡上硬塞任务。
+1. **按需选卡与防显存 OOM**：检查 \`GET /api/gpus\` 返回的 \`vgpu_profiles\` 与每张物理卡 \`free_gb\`、实时利用率、温度；新建实例时按任务所需显存优先通过 \`gpu_requests\` 选择合适规格（如 6GB/8GB/12GB/16GB/24GB），避免小任务独占整卡；切分实例内存在硬显存上限，训练/推理时需按分配的虚拟显存控制 batch size / \`--gpu-memory-utilization\`，防止触发 OOM。
 2. **防止 CPU 过载与系统内存 OOM**：检查宿主机 \`cpu.percent\`、\`cpu.load\` 与 \`memory.available\`；根据实际余量合理设置实例的 \`cpu_limit\`、\`memory_limit_gb\`、\`shm_size_gb\`，以及脚本的 DataLoader \`num_workers\` / 编译并行数 \`-j\`，避免触发系统 OOM Killer（容器退出码 137）。
 3. **防止磁盘写满**：检查 \`disk.free\` 与 \`disk.percent\`；若剩余空间偏低，先提醒用户清理无用文件或避免下载超大权重，公共数据集一律直接读取只读目录 \`/datasets\`，不要重复拷贝。
 4. **预警拦截**：若 \`/api/system/metrics\` 存在 \`alerts\` 告警或当前资源明显吃紧，先向我汇报当前 GPU/CPU/内存/磁盘状态并给出换卡、降配或错峰建议，征得确认后再启动重任务。
@@ -189,7 +191,7 @@ function buildMcpSnippet(
 
 ## 连接信息（严禁在回复或日志中回显令牌原文）
 - MCP 名称：\`compute706\`
-- 绑定账号：\`${username}\`（角色：${isAdmin ? '管理员，含跨账号实例运维、无配额转移、实例共创审批、成员与审计日志工具' : '普通成员，含个人与共创实例管理、实例转移与合作申请工具'}）
+- 绑定账号：\`${username}\`（角色：${isAdmin ? '管理员，含按虚拟 GPU 型号选卡/切分、跨账号实例运维、无配额转移、实例共创审批、成员与审计日志工具' : '普通成员，含按虚拟 GPU 型号选卡/切分、个人与共创实例管理、实例转移与合作申请工具'}）
 - 传输协议：Streamable HTTP
 - MCP 端点：\`${mcpUrl}\`
 - 请求头：\`Authorization: Bearer ${token}\`

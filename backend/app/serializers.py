@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any, Dict, List, Optional
 
-from . import config
+from . import config, vgpu
 from .models import ImageResource, Instance, OperationLog, User
 
 
@@ -73,6 +73,8 @@ def instance_out(
         "image": instance.image,
         "icon_key": config.infer_image_icon(instance.image),
         "gpu_ids": instance.gpu_ids or [],
+        "gpu_allocations": instance.gpu_allocations if isinstance(instance.gpu_allocations, list) else [],
+        "gpu_summary": vgpu.format_vgpu_summary(instance.gpu_allocations if isinstance(instance.gpu_allocations, list) else []),
         "gpu_shared": bool(instance.gpu_shared),
         "cpu_limit": int(instance.cpu_limit or 0),
         "memory_limit_gb": int(instance.memory_limit_gb or 0),

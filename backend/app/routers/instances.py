@@ -12,7 +12,7 @@ from typing import Any, Callable, Dict, List, Set, Tuple
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.orm import Session
 
-from .. import config, docker_client, network_shim, schemas, training_metrics
+from .. import config, docker_client, network_shim, schemas, training_metrics, vgpu
 from ..auth import get_current_user
 from ..database import SessionLocal, get_db
 from ..gpu import collect_gpus
@@ -352,6 +352,7 @@ def _provision_instance(instance_id: int) -> None:
                 shm_size_gb=int(instance.shm_size_gb or 0),
                 devices=list(instance.devices or []),
                 mounts=_resolve_mounts_for_docker(owner_name, list(instance.mounts or [])),
+                gpu_allocations=list(instance.gpu_allocations or []),
             )
             report(42, "启动容器")
             container.start()
@@ -747,23 +748,32 @@ def create_instance(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> Dict[str, Any]:
+    raw_gpu_requests = [
+        {"profile_id": item.profile_id, "count": item.count}
+        for item in (payload.gpu_requests or [])
+        if item.count > 0
+    ]
     gpu_ids = sorted(set(payload.gpu_ids or []))
-    if len(payload.gpu_ids or []) != len(gpu_ids):
+    if not raw_gpu_requests and len(payload.gpu_ids or []) != len(gpu_ids):
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="GPU 编号不能重复")
 
-    if gpu_ids:
+    gpus: List[Dict[str, Any]] = []
+    if raw_gpu_requests or gpu_ids:
         gpus = collect_gpus()
         if not gpus:
             raise HTTPException(
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
                 detail="未读取到 GPU 信息",
             )
-        max_index = max(gpu["index"] for gpu in gpus)
-        if any(g < 0 or g > max_index for g in gpu_ids):
-            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="GPU 编号超出物理卡范围")
+        if not raw_gpu_requests:
+            max_index = max(gpu["index"] for gpu in gpus)
+            if any(g < 0 or g > max_index for g in gpu_ids):
+                raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="GPU 编号超出物理卡范围")
 
     clean_devices = [d.strip() for d in (payload.devices or []) if d.strip().startswith("/dev/")]
     clean_mounts = _normalize_mounts(current_user.username, payload.mounts or [])
+    gpu_allocations: List[Dict[str, Any]] = []
+    resolved_gpu_shared = bool(payload.gpu_shared) if gpu_ids else False
 
     with _create_lock:
         owned_count = (
@@ -776,7 +786,6 @@ def create_instance(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail=f"最多创建 {current_user.max_instances} 个实例",
             )
-        _check_user_gpu_quota(db, current_user, gpu_ids)
         duplicate = (
             db.query(Instance)
             .filter(
@@ -789,12 +798,19 @@ def create_instance(
         if duplicate is not None:
             raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="同名实例已存在")
 
-        conflict = _check_gpu_conflict(db, gpu_ids, bool(payload.gpu_shared))
-        if conflict:
-            raise HTTPException(
-                status_code=status.HTTP_409_CONFLICT,
-                detail=f"GPU {', '.join(str(g) for g in sorted(conflict))} 已被占用",
+        if raw_gpu_requests:
+            gpu_allocations, gpu_ids, resolved_gpu_shared = vgpu.plan_vgpu_allocations(
+                db, gpus, raw_gpu_requests
             )
+            _check_user_gpu_quota(db, current_user, gpu_ids)
+        else:
+            _check_user_gpu_quota(db, current_user, gpu_ids)
+            conflict = _check_gpu_conflict(db, gpu_ids, bool(payload.gpu_shared))
+            if conflict:
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail=f"GPU {', '.join(str(g) for g in sorted(conflict))} 已被占用",
+                )
 
         ssh_user = (payload.ssh_user or "root").strip() or "root"
         ip_address = _allocate_ip(db)
@@ -829,7 +845,8 @@ def create_instance(
             image=image,
             note=payload.note,
             gpu_ids=gpu_ids,
-            gpu_shared=bool(payload.gpu_shared) if gpu_ids else False,
+            gpu_allocations=gpu_allocations,
+            gpu_shared=resolved_gpu_shared,
             cpu_limit=int(payload.cpu_limit or 0),
             memory_limit_gb=int(payload.memory_limit_gb or 0),
             shm_size_gb=int(payload.shm_size_gb or 0),
@@ -1157,14 +1174,21 @@ def start_instance(
     if instance.status == "initializing":
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="实例正在初始化")
     _check_user_gpu_quota(db, owner, list(instance.gpu_ids or []), exclude_instance_id=instance.id)
-    conflict = _check_gpu_conflict(
-        db, list(instance.gpu_ids or []), bool(instance.gpu_shared), exclude_instance_id=instance.id
-    )
-    if conflict:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail=f"GPU {', '.join(str(g) for g in sorted(conflict))} 已被占用，可在编辑中停机换卡后再启动",
+    allocs = instance.gpu_allocations if isinstance(instance.gpu_allocations, list) else []
+    if allocs:
+        gpus = collect_gpus()
+        err_msg = vgpu.check_existing_allocations_fit(db, gpus, allocs, exclude_instance_id=instance.id)
+        if err_msg:
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=err_msg)
+    else:
+        conflict = _check_gpu_conflict(
+            db, list(instance.gpu_ids or []), bool(instance.gpu_shared), exclude_instance_id=instance.id
         )
+        if conflict:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=f"GPU {', '.join(str(g) for g in sorted(conflict))} 已被占用，可在编辑中停机换卡后再启动",
+            )
     now = datetime.utcnow()
     if instance.status == "expired" or (instance.expires_at is not None and instance.expires_at <= now):
         instance.expires_at = now + timedelta(days=config.INSTANCE_DEFAULT_DURATION_DAYS)

@@ -8,7 +8,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import config, docker_client, monitor, network_shim, sftp_server
+from . import config, docker_client, monitor, network_shim, sftp_server, vgpu
 from .auth import hash_password
 from .database import SessionLocal, backup_db, init_db, seed_preset_images
 from .models import Instance, User
@@ -25,6 +25,7 @@ log = logging.getLogger("workshop706")
 async def lifespan(app: FastAPI):
     backup_db()
     init_db()
+    vgpu.ensure_vgpu_lib_synced()
     log.info("数据库：%s（绝对路径 %s）", config.DATABASE_URL, config.DB_PATH.resolve())
     with SessionLocal() as db:
         seeded = seed_preset_images(db)

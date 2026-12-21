@@ -36,6 +36,7 @@ class Instance(Base):
     image: Mapped[str] = mapped_column(String(255))
     note: Mapped[str] = mapped_column(String(512), default="")
     gpu_ids: Mapped[list] = mapped_column(JSON, default=list)
+    gpu_allocations: Mapped[list] = mapped_column(JSON, default=list)
     gpu_shared: Mapped[bool] = mapped_column(Boolean, default=False)
     cpu_limit: Mapped[int] = mapped_column(Integer, default=0)
     memory_limit_gb: Mapped[int] = mapped_column(Integer, default=0)
