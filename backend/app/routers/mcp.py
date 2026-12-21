@@ -47,7 +47,7 @@ MCP_USER_INSTRUCTIONS = (
 MCP_TOOLS: List[Dict[str, Any]] = [
     {
         "name": "get_account",
-        "description": "查看当前登录账号信息、角色以及实例配额。",
+        "description": "查看当前登录账号信息、角色以及实例配额（注意：max_instances 或 max_gpus 为 0 表示不限制，请直接以 max_instances_label / max_gpus_label 为准向用户汇报，不要误报为 0 配额）。",
         "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
     },
     {

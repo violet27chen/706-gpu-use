@@ -13,6 +13,8 @@ def user_out(
     instance_count: Optional[int] = None,
     gpu_count: Optional[int] = None,
 ) -> Dict[str, Any]:
+    max_instances = user.max_instances if user.max_instances is not None else 0
+    max_gpus = user.max_gpus if user.max_gpus is not None else 0
     data: Dict[str, Any] = {
         "id": user.id,
         "username": user.username,
@@ -20,8 +22,11 @@ def user_out(
         "avatar": user.avatar or "",
         "role": user.role,
         "is_active": user.is_active,
-        "max_instances": user.max_instances if user.max_instances is not None else 0,
-        "max_gpus": user.max_gpus if user.max_gpus is not None else 0,
+        "max_instances": max_instances,
+        "max_gpus": max_gpus,
+        "max_instances_label": "不限制" if max_instances <= 0 else f"{max_instances} 个",
+        "max_gpus_label": "不限制",
+        "quota_note": "max_instances / max_gpus 为 0 表示不限制（并非禁止创建）",
         "created_at": user.created_at.strftime("%Y-%m-%d %H:%M") if user.created_at else "",
     }
     if instance_count is not None:

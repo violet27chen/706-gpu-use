@@ -132,7 +132,7 @@ POST / PATCH 请求请附加 \`-H "Content-Type: application/json"\` 并传入 J
 - 解压压缩包：\`POST /api/storage/extract?path=...\`
 
 ### 5. 个人账户
-- 查看当前账号与配额：\`GET /api/auth/me\`
+- 查看当前账号与配额：\`GET /api/auth/me\`（注意：\`max_instances\` 或 \`max_gpus\` 返回 \`0\` 表示**不限制**，并非禁止创建，向用户汇报时请直接写「不限制」或读取 \`max_instances_label\` / \`max_gpus_label\`）
 - 修改个人资料：\`PATCH /api/auth/me\`${adminBlock}${sshBlock}
 
 ## 任务前资源检查与防 OOM 规范（必须遵守）

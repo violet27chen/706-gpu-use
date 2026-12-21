@@ -353,7 +353,7 @@ description: 操作 706 工坊算力平台（查看可选 GPU 型号库存、创
 - 解压压缩包：`POST /api/storage/extract?path=...`
 
 ### 5. 个人账户
-- 查看当前账号信息与配额：`GET /api/auth/me`
+- 查看当前账号信息与配额：`GET /api/auth/me`（注意：`max_instances` 或 `max_gpus` 返回 `0` 表示**不限制**，绝不是禁止创建，向用户汇报时请直接使用 `max_instances_label` / `max_gpus_label` 或写「不限制」）
 - 修改昵称/用户名：`PATCH /api/auth/me`
 {admin_section}
 ## 任务前资源检查与安全规范
