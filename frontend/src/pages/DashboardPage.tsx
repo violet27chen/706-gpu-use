@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { AlertTriangle, ArrowRight, CheckCircle2, Cpu, Monitor, Terminal } from 'lucide-react'
 import type { Gpu, GpuHistorySample, GpuResponse, Instance, SystemAlert, User, VgpuProfile } from '../types'
 import { api } from '../api'
+import { NvidiaLogo } from '../components/NvidiaLogo'
 import { PageHeader, UserAvatar } from '../components/ui'
 
 const GIB = 1024 ** 3
@@ -196,8 +197,9 @@ function GpuCard({
         </span>
       </div>
 
-      <div className="mt-2 truncate text-[13.5px] font-medium text-fg" title={gpu.name}>
-        {gpu.name}
+      <div className="mt-2 flex items-center gap-1.5 text-[13.5px] font-medium text-fg" title={gpu.name}>
+        <NvidiaLogo size={16} />
+        <span className="truncate">{gpu.name}</span>
       </div>
 
       <div className="mt-4 flex items-baseline justify-between gap-2">
@@ -433,12 +435,17 @@ function ProfileStockCard({
   return (
     <div className="min-w-0 rounded-xl border border-line bg-panel p-4 shadow-card">
       <div className="flex items-start justify-between gap-2">
-        <div className="min-w-0">
-          <div className="truncate text-[13.5px] font-semibold text-fg" title={profile.model_name}>
-            {profile.short_name || profile.label}
+        <div className="flex min-w-0 items-center gap-2.5">
+          <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-line bg-raised">
+            <NvidiaLogo size={18} />
           </div>
-          <div className="mt-0.5 text-[11px] text-faint">
-            {profile.memory_gb} GB 显存 · 显存独立保障
+          <div className="min-w-0">
+            <div className="truncate text-[13.5px] font-semibold text-fg" title={profile.model_name}>
+              {profile.short_name || profile.label}
+            </div>
+            <div className="mt-0.5 text-[11px] text-faint">
+              {profile.memory_gb} GB 显存 · 显存独立保障
+            </div>
           </div>
         </div>
         <span

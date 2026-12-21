@@ -92,7 +92,7 @@ POST / PATCH 请求请附加 \`-H "Content-Type: application/json"\` 并传入 J
 - 创建实例：\`POST /api/instances\`
   - **按 GPU 型号与数量申请**：
     Body 示例：\`{"name":"train-1","image":"...","gpu_requests":[{"profile_id":"rtx3060-12g","count":1}],"duration_days":7,"cpu_limit":0,"memory_limit_gb":0,"shm_size_gb":0,"ssh_user":"root","ssh_password":"...","desktop_enabled":false,"note":""}\`
-    - 可用 \`profile_id\` 及剩余可分配张数从 \`GET /api/gpus\` 的 \`vgpu_profiles\` 读取（如 \`rtx3050-6g\`、\`rtx4060-8g\`、\`rtx3060-12g\`、\`rtx4060ti-16g\`、\`rtx4090d-24g\`），支持混选，由平台自动调度；留空则创建纯 CPU 实例。
+    - 可用 \`profile_id\` 及剩余可分配张数务必以 \`GET /api/gpus\` 的 \`vgpu_profiles\` 实时返回为准（涵盖 4GB~24GB+ 多种 GTX/RTX 30/40/50、Tesla T4、L4 等型号），支持混选，由平台自动调度；留空则创建纯 CPU 实例。
   - **使用时长**：\`duration_days\` 默认 \`7\` 天，支持手动设置 \`1 ~ 3650\` 天（最长 10 年）；实例到期后自动停机进入 \`expired\` 状态，容器内环境与 \`/data\` 目录保留 **14 天**，超过 14 天未复原将自动销毁容器并**连同 \`/data\` 目录一并删除**。
   - **Web 桌面**：Ubuntu 22.04 / 24.04、CentOS 7、Rocky Linux 9（CentOS 9 兼容）支持开启 \`desktop_enabled: true\`（自动切换预装 GNOME Web 桌面镜像）。
 - **续期与到期原地复原（无需重建实例）**：\`POST /api/instances/{id}/renew\`

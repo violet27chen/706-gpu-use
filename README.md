@@ -1,6 +1,14 @@
-# 706工坊算力平台
+<div align="center">
+  <img src="frontend/public/logo.svg" width="80" height="80" alt="706工坊算力平台" />
+  <h1>706工坊算力平台</h1>
+  <p>面向实验室 / 工坊内网的单机多用户 GPU 算力池管理平台</p>
+  <p>
+    <img src="frontend/public/nvidia-logo.svg" width="16" height="16" alt="NVIDIA" />
+    <strong>NVIDIA vGPU / CUDA</strong> · Python 3.11 + FastAPI · React 18 · Docker ipvlan L2 · MCP v1.6.0
+  </p>
+</div>
 
-面向实验室/工坊内网的单机多用户 GPU 算力池管理平台。把多卡 Linux 服务器的 GPU 算力通过 Docker 容器按需分发给成员，用于模型训练、推理与图形桌面开发。物理 GPU 数量、型号、显存、温度与利用率实时读取 `nvidia-smi`，增减卡无需改动代码或配置。
+把多卡 Linux 服务器的 GPU 算力通过 Docker 容器按需分发给成员，用于模型训练、推理与图形桌面开发。物理 GPU 数量、型号、显存、温度与利用率实时读取 `nvidia-smi`，增减卡无需改动代码或配置。
 
 技术栈：Python 3 + FastAPI + SQLAlchemy + SQLite + Docker SDK + JWT + MCP + C (`lib706vgpu.so`)；React 18 + Vite + TypeScript + Tailwind CSS + Lucide React。前端产物由 FastAPI 统一托管，单端口访问（默认 `80`）。
 

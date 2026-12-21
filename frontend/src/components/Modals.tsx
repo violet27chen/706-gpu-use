@@ -16,6 +16,7 @@ import {
   X,
 } from 'lucide-react'
 import { api } from '../api'
+import { NvidiaLogo } from './NvidiaLogo'
 import type { Gpu, GpuResponse, HostDevice, ImageResource, Instance, InstanceMount, User } from '../types'
 import {
   Button,
@@ -276,15 +277,18 @@ function VgpuModelPicker({
                 count > 0 ? 'border-accent bg-raised' : 'border-line bg-panel hover:border-strong'
               }`}
             >
-              <div className="min-w-0">
-                <div className="truncate text-[12px] font-medium text-fg">
-                  {p.short_name}{' '}
-                  <span className="mono text-[11px] text-accent">{p.memory_gb}GB</span>
-                </div>
-                <div className="mt-0.5 text-[10px] text-faint">
-                  {totalAvail > 0
-                    ? `单实例最多 ${maxForInstance} 张 · 当前可开 ${totalAvail} 张`
-                    : '当前暂无余量'}
+              <div className="flex min-w-0 items-center gap-2">
+                <NvidiaLogo size={16} />
+                <div className="min-w-0">
+                  <div className="truncate text-[12px] font-medium text-fg">
+                    {p.short_name}{' '}
+                    <span className="mono text-[11px] text-accent">{p.memory_gb}GB</span>
+                  </div>
+                  <div className="mt-0.5 text-[10px] text-faint">
+                    {totalAvail > 0
+                      ? `单实例最多 ${maxForInstance} 张 · 当前可开 ${totalAvail} 张`
+                      : '当前暂无余量'}
+                  </div>
                 </div>
               </div>
               <div className="flex shrink-0 items-center gap-1.5">
