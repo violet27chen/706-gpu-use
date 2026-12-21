@@ -133,10 +133,12 @@ def spa(full_path: str):
         raise HTTPException(status_code=404, detail="接口不存在")
     candidate = config.FRONTEND_DIST / full_path
     if full_path and candidate.is_file():
+        if candidate.suffix.lower() in (".html", ".htm"):
+            return FileResponse(candidate, media_type="text/html; charset=utf-8")
         return FileResponse(candidate)
     index = config.FRONTEND_DIST / "index.html"
     if index.is_file():
-        return FileResponse(index)
+        return FileResponse(index, media_type="text/html; charset=utf-8")
     return HTMLResponse(
         "<pre style='font-family:monospace;padding:32px'>706 WORKSHOP · COMPUTE POOL\n"
         "前端尚未构建。请在 frontend/ 执行 npm install && npm run build。</pre>"
