@@ -323,12 +323,12 @@ description: 操作 706 工坊算力平台（查看可选 GPU 型号库存、创
 ## 常用能力清单
 
 ### 1. 可用 GPU 算力规格（创建实例前必查）
-- 查看当前可申请的 GPU 型号规格与剩余可分配张数（`vgpu_profiles`）：`GET /api/gpus`
+- 查看当前可申请的 GPU 型号规格与单实例可选张数（`vgpu_profiles`）：`GET /api/gpus`（平台采用弹性共享调度，不限全平台总张数，单实例最多不超过 `max_count_for_instance` 张）
 
 ### 2. 算力实例管理、按型号选卡、租期续期与实例内执行命令
 - 列出可见实例（含 `can_manage`、`gpu_summary`、状态 `running/stopped/expired`、`expires_at`/`retain_until`）：`GET /api/instances`
 - 创建实例：`POST /api/instances`
-  - **按 GPU 型号与数量选卡**：传 `gpu_requests: [{{"profile_id":"rtx5070-12g","count":1}}]`（可用 `profile_id` 与剩余张数务必以 `GET /api/gpus` 的 `vgpu_profiles` 实时返回为准，涵盖 4GB~24GB+ 多种 GTX/RTX 30/40/50、Tesla T4、L4 等型号，支持混选，由平台自动调度；留空则创建纯 CPU 实例）。
+  - **按 GPU 型号与数量选卡**：传 `gpu_requests: [{{"profile_id":"rtx5070-12g","count":1}}]`（可用 `profile_id` 与单实例上限务必以 `GET /api/gpus` 的 `vgpu_profiles` 实时返回为准，涵盖 4GB~24GB+ 多种 GTX/RTX 30/40/50、Tesla T4、L4 等型号，支持混选，弹性共享不限总张数；留空则创建纯 CPU 实例）。
   - 租期 `duration_days` 支持 `1~3650` 天（最长 10 年）；到期停机保留 14 天可原地复原，超期连同 `/data` 自动删除；Ubuntu 22.04/24.04、CentOS 7、Rocky Linux 9 支持 `desktop_enabled: true`。
 - **续期 / 到期原地复原**：`POST /api/instances/{{id}}/renew`（Body：`{{"days":7,"start_after":true}}`，总剩余时长上限 10 年；`expired` 实例可直接复原启动，无需重建）
 - **在实例内直接执行命令（无需 SSH）**：`POST /api/instances/{{id}}/exec`（Body：`{{"command":"nvidia-smi","workdir":"/data","timeout":60}}`，长任务用 `nohup ... > /data/run.log 2>&1 &` 后台运行）
@@ -357,7 +357,7 @@ description: 操作 706 工坊算力平台（查看可选 GPU 型号库存、创
 - 修改昵称/用户名：`PATCH /api/auth/me`
 {admin_section}
 ## 任务前资源检查与安全规范
-1. **按需选卡与防 OOM**：创建实例前先调用 `GET /api/gpus` 查看 `vgpu_profiles` 可选型号与剩余张数，按任务实际显存需求选择合适规格；在实例内运行训练/推理时按实例显存与内存容量合理设置 batch size 与 `num_workers`，避免 OOM。
+1. **按需选卡与防 OOM**：创建实例前先调用 `GET /api/gpus` 查看 `vgpu_profiles` 可选型号与单实例上限，按任务实际显存需求选择合适规格；在实例内运行训练/推理时按实例显存与内存容量合理设置 batch size 与 `num_workers`，避免 OOM。
 2. **优先复原而非重复新建**：已有 `expired`（保留期内）或 `stopped` 的同类实例时，优先通过 `/renew` 或 `/start` 原地复原。
 3. 执行**销毁实例、删除文件、删除镜像、删除成员、停止他人实例**等破坏性操作前，必须先列出目标名称并请用户明确确认。
 4. **严格使用用户提供的数据训练**：执行训练、微调或评估任务时，必须严格使用用户明确指定的数据集路径与配置，严禁自行猜测、替换、下载或回退到默认示例数据集（如 coco128、MNIST、随机合成假数据等）；若未提供或路径不存在，先停下向用户确认。

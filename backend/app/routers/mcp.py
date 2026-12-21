@@ -27,7 +27,7 @@ MCP_PROTOCOL_VERSION = "2025-03-26"
 MCP_BASE_INSTRUCTIONS = (
     "你已通过 MCP 接入 706 工坊算力平台。"
     "1) 创建实例前先调用 get_gpus 查看当前可申请的 GPU 型号规格列表（gpu_models）。"
-    "2) 创建实例统一使用 gpu_requests 按 GPU 型号与数量申请（profile_id 与可用张数务必以 get_gpus 实时返回的 gpu_models 为准，涵盖 4GB~24GB+ 多种 GTX/RTX 30/40/50、Tesla T4、L4 等型号，支持混选，由平台自动调度分配），训练与推理时按所选显存容量合理设置 batch size 避免 OOM。"
+    "2) 创建实例统一使用 gpu_requests 按 GPU 型号与数量申请（profile_id 与单实例上限务必以 get_gpus 实时返回的 gpu_models 为准，涵盖 4GB~24GB+ 多种 GTX/RTX 30/40/50、Tesla T4、L4 等型号，支持混选；平台采用弹性共享调度，不限全平台总实例数与总张数，单实例最多不超过 max_per_instance 张），训练与推理时按所选显存容量合理设置 batch size 避免 OOM。"
     "3) 若已有 expired（14 天到期保留期）或 stopped 的同类实例，优先用 renew_instance 原地复原而非重复新建。"
     "4) 多卡实例运行训练/推理时默认充分利用全部已分配 GPU（如 torchrun --nproc_per_node=N 或 YOLO device=0,1,...），启动后用 nvidia-smi 复核各卡利用率与显存。"
     "5) 严格使用用户明确指定的数据集路径与配置文件进行训练或微调，严禁自行猜测、替换、下载或回退到默认示例数据集（如 coco128、MNIST、随机合成假数据等）；若用户未提供数据路径或路径不存在，必须先停止并向用户确认。"
@@ -52,7 +52,7 @@ MCP_TOOLS: List[Dict[str, Any]] = [
     },
     {
         "name": "get_gpus",
-        "description": "查看当前可申请的 GPU 型号规格列表（gpu_models，含型号、显存容量与单实例最多可选张数）。创建实例前必须先调用。",
+        "description": "查看当前可申请的 GPU 型号规格列表（gpu_models，含型号、显存容量与单实例最多可选张数；平台支持弹性共享调度，不限全平台总张数）。创建实例前必须先调用。",
         "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
     },
     {
@@ -325,12 +325,17 @@ def _dispatch_tool(name: str, args: Dict[str, Any], db: Session, current_user: U
                 "model_name": p.get("model_name"),
                 "memory_gb": p.get("memory_gb"),
                 "max_per_instance": p.get("max_count_for_instance"),
-                "available_total": p.get("total_slices_available"),
+                "schedulable": True,
             }
             for p in (raw.get("vgpu_profiles") or [])
             if isinstance(p, dict)
         ]
-        return {"available": raw.get("available", False), "gpu_models": models}
+        return {
+            "available": raw.get("available", False),
+            "scheduling_mode": "elastic_shared",
+            "total_quota": "不限制（单实例最多不超过 max_per_instance 张）",
+            "gpu_models": models,
+        }
     if name == "list_instances":
         rows = instances_router.list_instances(db=db, current_user=current_user)
         return [_sanitize_instance_for_ai(r) for r in rows]

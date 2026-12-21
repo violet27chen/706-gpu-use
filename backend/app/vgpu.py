@@ -356,12 +356,11 @@ def available_profiles(
         is_full = mem_gb == max_phys_gb
         model_name = profile["model_name"]
         label = profile["label"]
-        # 仅统计运行中/初始化中实例占用，确保不超售、每张已分配显存均有物理兜底不 OOM
-        max_for_instance = sum(
-            1 for s in state.values() if not s["exclusive"] and s["free_gb"] >= mem_gb
-        )
-        total_slices_available = sum(
-            (s["free_gb"] // mem_gb) for s in state.values() if not s["exclusive"] and s["free_gb"] >= mem_gb
+        # 弹性共享超卖模式：单实例随时最高可选宿主机物理卡总数，跨实例不限制总张数
+        max_for_instance = len(gpus)
+        total_slices_available = max(
+            len(gpus),
+            sum((s["total_gb"] // mem_gb) for s in state.values() if s["total_gb"] >= mem_gb),
         )
         result.append(
             {
@@ -442,15 +441,7 @@ def plan_vgpu_allocations(
             detail=f"单个实例最多分配 {len(gpus)} 张 GPU",
         )
 
-    total_wanted_gb = sum(w["memory_gb"] for w in wanted)
-    total_free_gb = sum(s["free_gb"] for s in state.values() if not s["exclusive"])
-    if total_wanted_gb > total_free_gb:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail=f"当前可用 GPU 显存不足（需要 {total_wanted_gb} GB，当前可用 {total_free_gb} GB），请减少张数、改选更小显存规格，或先停止暂不使用的实例",
-        )
-
-    # Best-Fit Decreasing：优先将小规格紧凑装箱，尽量为大显存整卡留出完整空闲卡，严格不超售
+    # 弹性共享负载均衡：优先选择剩余显存充足且当前负载最轻的物理卡；显存紧张时允许共享超卖
     wanted.sort(key=lambda x: x["memory_gb"], reverse=True)
     used_phys_in_this_instance: set[int] = set()
     allocations: List[Dict[str, Any]] = []
@@ -461,18 +452,24 @@ def plan_vgpu_allocations(
             s
             for idx, s in state.items()
             if idx not in used_phys_in_this_instance
-            and not s["exclusive"]
-            and s["free_gb"] >= mem_gb
+            and s["total_gb"] >= mem_gb
         ]
         if not candidates:
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
-                detail=f"当前可用显卡无法容纳 {item['model_name']} ({mem_gb} GB)，请减少张数、改选更小显存规格，或先停止暂不使用的实例",
+                detail=f"当前可用显卡无法容纳 {item['model_name']} ({mem_gb} GB)",
             )
-        candidates.sort(key=lambda s: (s["free_gb"], s["index"]))
+        candidates.sort(
+            key=lambda s: (
+                0 if s["free_gb"] >= mem_gb else 1,
+                s["allocated_gb"],
+                len(s["slices"]),
+                s["index"],
+            )
+        )
         chosen = candidates[0]
-        chosen["free_gb"] -= mem_gb
         chosen["allocated_gb"] += mem_gb
+        chosen["free_gb"] = max(0, chosen["total_gb"] - chosen["allocated_gb"])
         used_phys_in_this_instance.add(chosen["index"])
         allocations.append(
             {
@@ -487,10 +484,7 @@ def plan_vgpu_allocations(
     # 按物理卡编号升序排列，保证与 NVIDIA_VISIBLE_DEVICES 顺序一一对应
     allocations.sort(key=lambda a: a["physical_gpu_id"])
     gpu_ids = [int(a["physical_gpu_id"]) for a in allocations]
-    all_full = all(
-        a["memory_gb"] >= state[a["physical_gpu_id"]]["total_gb"] for a in allocations
-    )
-    return allocations, gpu_ids, (not all_full)
+    return allocations, gpu_ids, True
 
 
 def check_existing_allocations_fit(
@@ -499,18 +493,14 @@ def check_existing_allocations_fit(
     allocations: List[Dict[str, Any]],
     exclude_instance_id: Optional[int] = None,
 ) -> Optional[str]:
-    """启动已停止的实例前，校验对应显卡是否仍有足够剩余显存（严格不超售防 OOM）。"""
+    """启动已停止的实例前，校验对应物理显卡是否仍存在（弹性共享模式允许超卖复用）。"""
     if not allocations:
         return None
     state = compute_gpu_memory_state(db, gpus, exclude_instance_id=exclude_instance_id)
     for item in allocations:
         phys_id = int(item.get("physical_gpu_id", -1))
-        mem_gb = int(item.get("memory_gb") or 0)
-        slot = state.get(phys_id)
-        if slot is None:
+        if phys_id not in state:
             return "目标 GPU 当前不可用，请编辑实例重新选择 GPU 规格"
-        if slot["exclusive"] or slot["free_gb"] < mem_gb:
-            return f"当前可用 GPU 显存不足（需要 {mem_gb} GB），请等待其他任务释放显存或编辑实例调整规格"
     return None
 
 

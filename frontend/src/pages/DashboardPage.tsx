@@ -444,16 +444,16 @@ function ProfileStockCard({
               {profile.short_name || profile.label}
             </div>
             <div className="mt-0.5 text-[11px] text-faint">
-              {profile.memory_gb} GB 显存 · 显存独立保障
+              {profile.memory_gb} GB 显存 · 弹性共享调度
             </div>
           </div>
         </div>
         <span
           className={`shrink-0 rounded-full px-2.5 py-0.5 text-[11px] font-medium ${
-            avail > 0 ? 'bg-ok/10 text-ok' : 'bg-raised text-faint'
+            profile.max_count_for_instance > 0 ? 'bg-ok/10 text-ok' : 'bg-raised text-faint'
           }`}
         >
-          {avail > 0 ? `剩余 ${avail} 张` : '暂无余量'}
+          {profile.max_count_for_instance > 0 ? '可申请' : '暂不可用'}
         </span>
       </div>
       <div className="mt-3 flex items-center justify-between border-t border-line pt-2.5 text-[11px] text-muted">
