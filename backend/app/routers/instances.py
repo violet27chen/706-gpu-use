@@ -184,13 +184,8 @@ def _check_gpu_conflict(
     gpu_shared: bool,
     exclude_instance_id: int | None = None,
 ) -> set[int]:
-    if not gpu_ids:
-        return set()
-    exclusive, shared = _gpu_locks(db, exclude_instance_id=exclude_instance_id)
-    requested = set(gpu_ids)
-    if gpu_shared:
-        return exclusive.intersection(requested)
-    return (exclusive | shared).intersection(requested)
+    # 全部 GPU 规格均为无限制共享模式，不拦截占用冲突
+    return set()
 
 
 def _check_user_gpu_quota(
@@ -199,24 +194,8 @@ def _check_user_gpu_quota(
     new_gpu_ids: List[int],
     exclude_instance_id: int | None = None,
 ) -> None:
-    if not new_gpu_ids or user.role == "admin":
-        return
-    max_gpus = user.max_gpus if user.max_gpus is not None else 0
-    if max_gpus <= 0:
-        return
-    used = 0
-    for inst in db.query(Instance).filter(
-        Instance.owner_id == user.id,
-        Instance.status.in_(["running", "initializing"]),
-    ).all():
-        if exclude_instance_id is not None and inst.id == exclude_instance_id:
-            continue
-        used += len(inst.gpu_ids or [])
-    if used + len(new_gpu_ids) > max_gpus:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail=f"超出个人 GPU 配额（上限 {max_gpus} 张，当前已用 {used} 张）",
-        )
+    # 全部改为无限制，不拦截个人 GPU 数量上限
+    return
 
 
 def _progress_reporter(db: Session, instance_id: int) -> Callable[[int, str], None]:

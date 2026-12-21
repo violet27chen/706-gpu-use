@@ -429,6 +429,7 @@ function ProfileStockCard({
   profile: VgpuProfile
   onNavigateInstances: () => void
 }) {
+  const unlimited = profile.total_slices_available < 0
   const avail = profile.total_slices_available
   return (
     <div className="min-w-0 rounded-xl border border-line bg-panel p-4 shadow-card">
@@ -438,20 +439,20 @@ function ProfileStockCard({
             {profile.short_name || profile.label}
           </div>
           <div className="mt-0.5 text-[11px] text-faint">
-            {profile.memory_gb} GB 显存 · {profile.is_full_card ? '独占整卡' : '按显存分配'}
+            {profile.memory_gb} GB 显存 · 共享无限制
           </div>
         </div>
         <span
           className={`shrink-0 rounded-full px-2.5 py-0.5 text-[11px] font-medium ${
-            avail > 0 ? 'bg-ok/10 text-ok' : 'bg-raised text-faint'
+            unlimited || avail > 0 ? 'bg-ok/10 text-ok' : 'bg-raised text-faint'
           }`}
         >
-          {avail > 0 ? `可开 ${avail} 张` : '暂无余量'}
+          {unlimited ? '无限制' : avail > 0 ? `可开 ${avail} 张` : '暂无余量'}
         </span>
       </div>
       <div className="mt-3 flex items-center justify-between border-t border-line pt-2.5 text-[11px] text-muted">
         <span>单实例最多 {profile.max_count_for_instance} 张</span>
-        {avail > 0 && (
+        {(unlimited || avail > 0) && (
           <button
             type="button"
             onClick={onNavigateInstances}

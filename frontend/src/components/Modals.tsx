@@ -203,7 +203,6 @@ function VgpuModelPicker({
   gpus,
   counts,
   onChange,
-  excludeInstance,
 }: {
   gpus: GpuResponse | null
   counts: Record<string, number>
@@ -211,47 +210,20 @@ function VgpuModelPicker({
   excludeInstance?: Instance
 }) {
   const profiles = gpus?.vgpu_profiles ?? []
-  const hostGpus = gpus?.gpus ?? []
 
-  // 编辑已有实例时，把该实例当前自身占用的显存加回到可用余量中
-  const ownAllocByPhys = new Map<number, number>()
-  const ownLegacyExclusive = new Set<number>()
-  if (excludeInstance && (excludeInstance.status === 'running' || excludeInstance.status === 'initializing')) {
-    const allocs = excludeInstance.gpu_allocations ?? []
-    if (allocs.length > 0) {
-      for (const a of allocs) {
-        ownAllocByPhys.set(a.physical_gpu_id, (ownAllocByPhys.get(a.physical_gpu_id) ?? 0) + a.memory_gb)
-      }
-    } else if (!excludeInstance.gpu_shared) {
-      for (const id of excludeInstance.gpu_ids ?? []) ownLegacyExclusive.add(id)
-    }
-  }
-
-  const effectiveSlots = hostGpus.map((g) => {
-    const totalGb = g.total_gb ?? Math.max(1, Math.round(g.memory_total / 1024))
-    const baseFree = g.exclusive ? 0 : (g.free_gb ?? totalGb)
-    const ownReclaimed = ownLegacyExclusive.has(g.index) ? totalGb : (ownAllocByPhys.get(g.index) ?? 0)
-    const free = Math.min(totalGb, baseFree + ownReclaimed)
-    const blocked = g.exclusive && !ownLegacyExclusive.has(g.index) && ownReclaimed === 0
-    return { index: g.index, totalGb, free: blocked ? 0 : free, blocked }
-  })
+  const maxCardsPerInstance = profiles.reduce(
+    (mx, p) => Math.max(mx, p.max_count_for_instance || 0),
+    0,
+  )
+  const selectedTotalCount = Object.values(counts).reduce((a, b) => a + b, 0)
 
   function canFit(nextCounts: Record<string, number>): boolean {
-    const wanted: number[] = []
+    const total = Object.values(nextCounts).reduce((a, b) => a + b, 0)
+    if (total === 0) return true
+    if (maxCardsPerInstance > 0 && total > maxCardsPerInstance) return false
     for (const p of profiles) {
       const c = nextCounts[p.id] ?? 0
-      for (let i = 0; i < c; i++) wanted.push(p.memory_gb)
-    }
-    if (wanted.length === 0) return true
-    if (wanted.length > hostGpus.length) return false
-    wanted.sort((a, b) => b - a)
-    const used = new Set<number>()
-    for (const mem of wanted) {
-      const candidates = effectiveSlots
-        .filter((s) => !used.has(s.index) && !s.blocked && s.free >= mem)
-        .sort((a, b) => a.free - b.free || a.index - b.index)
-      if (candidates.length === 0) return false
-      used.add(candidates[0].index)
+      if (c > (p.max_count_for_instance || maxCardsPerInstance)) return false
     }
     return true
   }
@@ -265,23 +237,18 @@ function VgpuModelPicker({
     onChange(next)
   }
 
-  const selectedTotalCount = Object.values(counts).reduce((a, b) => a + b, 0)
-  const hostTotalGb = effectiveSlots.reduce((sum, s) => sum + s.totalGb, 0)
-  const hostFreeGb = effectiveSlots.reduce((sum, s) => sum + s.free, 0)
-
   if (!gpus) {
-    return <div className="text-[11px] text-faint">正在读取宿主机 GPU 规格…</div>
+    return <div className="text-[11px] text-faint">正在读取可用 GPU 规格…</div>
   }
-  if (!hostGpus.length || !profiles.length) {
-    return <div className="text-[11px] text-faint">宿主机暂无可用 GPU</div>
+  if (!profiles.length) {
+    return <div className="text-[11px] text-faint">暂无可用 GPU 规格</div>
   }
 
   return (
     <div className="space-y-2.5">
       <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-muted">
         <span>
-          宿主机 {hostGpus.length} 卡 · 总显存 <span className="mono text-fg">{hostTotalGb} GB</span> · 当前剩余可分配{' '}
-          <span className="mono text-ok">{hostFreeGb} GB</span>
+          单实例最多可选 <span className="mono text-fg">{maxCardsPerInstance}</span> 张 · 全规格无限制共享
         </span>
         {selectedTotalCount > 0 && (
           <button
@@ -298,11 +265,7 @@ function VgpuModelPicker({
         {profiles.map((p) => {
           const count = counts[p.id] ?? 0
           const canAdd = canFit({ ...counts, [p.id]: count + 1 })
-          const maxForInstance = effectiveSlots.filter((s) => !s.blocked && s.free >= p.memory_gb).length
-          const totalSlices = effectiveSlots.reduce(
-            (sum, s) => sum + (!s.blocked && s.free >= p.memory_gb ? Math.floor(s.free / p.memory_gb) : 0),
-            0,
-          )
+          const maxForInstance = p.max_count_for_instance || maxCardsPerInstance
           return (
             <div
               key={p.id}
@@ -314,12 +277,9 @@ function VgpuModelPicker({
                 <div className="truncate text-[12px] font-medium text-fg">
                   {p.short_name}{' '}
                   <span className="mono text-[11px] text-accent">{p.memory_gb}GB</span>
-                  {p.is_full_card && (
-                    <span className="ml-1.5 rounded bg-canvas px-1 py-0.5 text-[9.5px] text-muted">整卡</span>
-                  )}
                 </div>
                 <div className="mt-0.5 text-[10px] text-faint">
-                  单实例最多 {maxForInstance} 张 · 全机可切 {totalSlices} 张
+                  单实例最多 {maxForInstance} 张 · 无限制
                 </div>
               </div>
               <div className="flex shrink-0 items-center gap-1.5">
@@ -353,8 +313,8 @@ function VgpuModelPicker({
           ? `已选：${profiles
               .filter((p) => (counts[p.id] ?? 0) > 0)
               .map((p) => `${counts[p.id]}× ${p.short_name} (${p.memory_gb}GB)`)
-              .join(' + ')}（系统自动调度分配，容器内显示对应型号与显存上限）`
-          : '未选择 GPU（纯 CPU 实例）；直接按型号与张数选择，不可超过宿主机剩余容量'}
+              .join(' + ')}（系统自动调度分配）`
+          : '未选择 GPU（纯 CPU 实例）；可按型号与张数自由选择'}
       </div>
     </div>
   )
