@@ -199,12 +199,166 @@ function ImagePicker({
   )
 }
 
-const gpuButtonClass = (active: boolean) =>
-  `mono h-8 rounded-lg border px-3 text-[12px] font-medium disabled:cursor-not-allowed disabled:opacity-40 ${
-    active
-      ? 'border-accent bg-accent text-white shadow-sm'
-      : 'border-line bg-panel text-muted hover:border-strong hover:text-fg'
-  }`
+function VgpuModelPicker({
+  gpus,
+  counts,
+  onChange,
+  excludeInstance,
+}: {
+  gpus: GpuResponse | null
+  counts: Record<string, number>
+  onChange: (next: Record<string, number>) => void
+  excludeInstance?: Instance
+}) {
+  const profiles = gpus?.vgpu_profiles ?? []
+  const hostGpus = gpus?.gpus ?? []
+
+  // 编辑已有实例时，把该实例当前自身占用的显存加回到可用余量中
+  const ownAllocByPhys = new Map<number, number>()
+  const ownLegacyExclusive = new Set<number>()
+  if (excludeInstance && (excludeInstance.status === 'running' || excludeInstance.status === 'initializing')) {
+    const allocs = excludeInstance.gpu_allocations ?? []
+    if (allocs.length > 0) {
+      for (const a of allocs) {
+        ownAllocByPhys.set(a.physical_gpu_id, (ownAllocByPhys.get(a.physical_gpu_id) ?? 0) + a.memory_gb)
+      }
+    } else if (!excludeInstance.gpu_shared) {
+      for (const id of excludeInstance.gpu_ids ?? []) ownLegacyExclusive.add(id)
+    }
+  }
+
+  const effectiveSlots = hostGpus.map((g) => {
+    const totalGb = g.total_gb ?? Math.max(1, Math.round(g.memory_total / 1024))
+    const baseFree = g.exclusive ? 0 : (g.free_gb ?? totalGb)
+    const ownReclaimed = ownLegacyExclusive.has(g.index) ? totalGb : (ownAllocByPhys.get(g.index) ?? 0)
+    const free = Math.min(totalGb, baseFree + ownReclaimed)
+    const blocked = g.exclusive && !ownLegacyExclusive.has(g.index) && ownReclaimed === 0
+    return { index: g.index, totalGb, free: blocked ? 0 : free, blocked }
+  })
+
+  function canFit(nextCounts: Record<string, number>): boolean {
+    const wanted: number[] = []
+    for (const p of profiles) {
+      const c = nextCounts[p.id] ?? 0
+      for (let i = 0; i < c; i++) wanted.push(p.memory_gb)
+    }
+    if (wanted.length === 0) return true
+    if (wanted.length > hostGpus.length) return false
+    wanted.sort((a, b) => b - a)
+    const used = new Set<number>()
+    for (const mem of wanted) {
+      const candidates = effectiveSlots
+        .filter((s) => !used.has(s.index) && !s.blocked && s.free >= mem)
+        .sort((a, b) => a.free - b.free || a.index - b.index)
+      if (candidates.length === 0) return false
+      used.add(candidates[0].index)
+    }
+    return true
+  }
+
+  function adjust(profileId: string, delta: number) {
+    const nextVal = Math.max(0, (counts[profileId] ?? 0) + delta)
+    const next = { ...counts }
+    if (nextVal === 0) delete next[profileId]
+    else next[profileId] = nextVal
+    if (delta > 0 && !canFit(next)) return
+    onChange(next)
+  }
+
+  const selectedTotalCount = Object.values(counts).reduce((a, b) => a + b, 0)
+  const hostTotalGb = effectiveSlots.reduce((sum, s) => sum + s.totalGb, 0)
+  const hostFreeGb = effectiveSlots.reduce((sum, s) => sum + s.free, 0)
+
+  if (!gpus) {
+    return <div className="text-[11px] text-faint">正在读取宿主机 GPU 规格…</div>
+  }
+  if (!hostGpus.length || !profiles.length) {
+    return <div className="text-[11px] text-faint">宿主机暂无可用 GPU</div>
+  }
+
+  return (
+    <div className="space-y-2.5">
+      <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-muted">
+        <span>
+          宿主机 {hostGpus.length} 卡 · 总显存 <span className="mono text-fg">{hostTotalGb} GB</span> · 当前剩余可分配{' '}
+          <span className="mono text-ok">{hostFreeGb} GB</span>
+        </span>
+        {selectedTotalCount > 0 && (
+          <button
+            type="button"
+            onClick={() => onChange({})}
+            className="text-[10.5px] text-faint hover:text-fg"
+          >
+            清空已选
+          </button>
+        )}
+      </div>
+
+      <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+        {profiles.map((p) => {
+          const count = counts[p.id] ?? 0
+          const canAdd = canFit({ ...counts, [p.id]: count + 1 })
+          const maxForInstance = effectiveSlots.filter((s) => !s.blocked && s.free >= p.memory_gb).length
+          const totalSlices = effectiveSlots.reduce(
+            (sum, s) => sum + (!s.blocked && s.free >= p.memory_gb ? Math.floor(s.free / p.memory_gb) : 0),
+            0,
+          )
+          return (
+            <div
+              key={p.id}
+              className={`flex items-center justify-between gap-2 rounded-lg border px-3 py-2 transition-colors ${
+                count > 0 ? 'border-accent bg-raised' : 'border-line bg-panel hover:border-strong'
+              }`}
+            >
+              <div className="min-w-0">
+                <div className="truncate text-[12px] font-medium text-fg">
+                  {p.short_name}{' '}
+                  <span className="mono text-[11px] text-accent">{p.memory_gb}GB</span>
+                  {p.is_full_card && (
+                    <span className="ml-1.5 rounded bg-canvas px-1 py-0.5 text-[9.5px] text-muted">整卡</span>
+                  )}
+                </div>
+                <div className="mt-0.5 text-[10px] text-faint">
+                  单实例最多 {maxForInstance} 张 · 全机可切 {totalSlices} 张
+                </div>
+              </div>
+              <div className="flex shrink-0 items-center gap-1.5">
+                <button
+                  type="button"
+                  disabled={count <= 0}
+                  onClick={() => adjust(p.id, -1)}
+                  className="mono flex h-6 w-6 items-center justify-center rounded border border-line bg-canvas text-[13px] text-fg hover:border-strong disabled:cursor-not-allowed disabled:opacity-35"
+                  aria-label={`减少 ${p.label}`}
+                >
+                  -
+                </button>
+                <span className="mono w-5 text-center text-[12px] font-medium text-fg">{count}</span>
+                <button
+                  type="button"
+                  disabled={!canAdd}
+                  onClick={() => adjust(p.id, 1)}
+                  className="mono flex h-6 w-6 items-center justify-center rounded border border-line bg-canvas text-[13px] text-fg hover:border-strong disabled:cursor-not-allowed disabled:opacity-35"
+                  aria-label={`增加 ${p.label}`}
+                >
+                  +
+                </button>
+              </div>
+            </div>
+          )
+        })}
+      </div>
+
+      <div className="rounded-lg border border-line bg-canvas px-3 py-1.5 text-[10.5px] text-muted">
+        {selectedTotalCount > 0
+          ? `已选：${profiles
+              .filter((p) => (counts[p.id] ?? 0) > 0)
+              .map((p) => `${counts[p.id]}× ${p.short_name} (${p.memory_gb}GB)`)
+              .join(' + ')}（系统自动调度分配，容器内显示对应型号与显存上限）`
+          : '未选择 GPU（纯 CPU 实例）；直接按型号与张数选择，不可超过宿主机剩余容量'}
+      </div>
+    </div>
+  )
+}
 
 export function CreateInstanceModal({
   initialImage,
@@ -221,10 +375,7 @@ export function CreateInstanceModal({
   const [name, setName] = useState('')
   const [note, setNote] = useState('')
   const [image, setImage] = useState(initialImage || '')
-  const [gpuMode, setGpuMode] = useState<'vgpu' | 'manual'>('vgpu')
   const [vgpuCounts, setVgpuCounts] = useState<Record<string, number>>({})
-  const [gpuIds, setGpuIds] = useState<number[]>([])
-  const [gpuShared, setGpuShared] = useState(true)
   const [cpuLimit, setCpuLimit] = useState(0)
   const [memoryLimitGb, setMemoryLimitGb] = useState(0)
   const [shmSizeGb, setShmSizeGb] = useState(0)
@@ -271,63 +422,9 @@ export function CreateInstanceModal({
     }
   }, [initialImage])
 
-  function toggleGpu(index: number) {
-    setGpuIds((current) =>
-      current.includes(index) ? current.filter((id) => id !== index) : [...current, index].sort((a, b) => a - b),
-    )
-  }
-
   const vgpuProfiles = gpus?.vgpu_profiles ?? []
-
-  // 前端镜像后端 Best-Fit Decreasing 校验，实时判断再加一张该型号是否超过宿主机剩余物理容量
-  function canFitVgpuCounts(counts: Record<string, number>): boolean {
-    const hostGpus = gpus?.gpus ?? []
-    const wanted: number[] = []
-    for (const p of vgpuProfiles) {
-      const c = counts[p.id] ?? 0
-      for (let i = 0; i < c; i++) wanted.push(p.memory_gb)
-    }
-    if (wanted.length === 0) return true
-    if (wanted.length > hostGpus.length) return false
-    wanted.sort((a, b) => b - a)
-    const freeSlots = hostGpus
-      .filter((g) => !g.exclusive)
-      .map((g) => ({
-        index: g.index,
-        free: g.free_gb ?? Math.max(1, Math.round(g.memory_total / 1024)),
-      }))
-    const used = new Set<number>()
-    for (const mem of wanted) {
-      const candidates = freeSlots
-        .filter((s) => !used.has(s.index) && s.free >= mem)
-        .sort((a, b) => a.free - b.free || a.index - b.index)
-      if (candidates.length === 0) return false
-      used.add(candidates[0].index)
-    }
-    return true
-  }
-
-  function adjustVgpuCount(profileId: string, delta: number) {
-    setVgpuCounts((curr) => {
-      const nextVal = Math.max(0, (curr[profileId] ?? 0) + delta)
-      const next = { ...curr }
-      if (nextVal === 0) delete next[profileId]
-      else next[profileId] = nextVal
-      if (delta > 0 && !canFitVgpuCounts(next)) return curr
-      return next
-    })
-  }
-
   const selectedVgpuTotalCount = Object.values(vgpuCounts).reduce((a, b) => a + b, 0)
   const selectedVgpuTotalGb = vgpuProfiles.reduce((sum, p) => sum + (vgpuCounts[p.id] ?? 0) * p.memory_gb, 0)
-  const hostTotalGb = (gpus?.gpus ?? []).reduce(
-    (sum, g) => sum + (g.total_gb ?? Math.max(0, Math.round(g.memory_total / 1024))),
-    0,
-  )
-  const hostFreeGb = (gpus?.gpus ?? []).reduce(
-    (sum, g) => sum + (g.exclusive ? 0 : (g.free_gb ?? Math.max(0, Math.round(g.memory_total / 1024)))),
-    0,
-  )
 
 
   function toggleDevice(path: string) {
@@ -368,14 +465,13 @@ export function CreateInstanceModal({
       const gpuRequests = Object.entries(vgpuCounts)
         .filter(([, count]) => count > 0)
         .map(([profile_id, count]) => ({ profile_id, count }))
-      const useVgpu = gpuMode === 'vgpu' && vgpuProfiles.length > 0
       const created = await api.createInstance({
         name,
         note,
         image: chosen,
-        gpu_ids: useVgpu ? [] : gpuIds,
-        gpu_requests: useVgpu ? gpuRequests : [],
-        gpu_shared: useVgpu ? true : (gpuIds.length > 0 ? gpuShared : false),
+        gpu_ids: [],
+        gpu_requests: gpuRequests,
+        gpu_shared: gpuRequests.length > 0,
         cpu_limit: cpuLimit,
         memory_limit_gb: memoryLimitGb,
         shm_size_gb: shmSizeGb,
@@ -418,141 +514,9 @@ export function CreateInstanceModal({
         </Field>
 
         <Field
-          label={
-            gpuMode === 'vgpu' && vgpuProfiles.length > 0
-              ? `GPU 规格选择${selectedVgpuTotalCount ? ` · 已选 ${selectedVgpuTotalCount} 张（${selectedVgpuTotalGb} GB）` : ' · 纯 CPU'}`
-              : `GPU${gpuIds.length ? ` · ${gpuIds.length}` : ''}`
-          }
+          label={`GPU 型号与数量${selectedVgpuTotalCount ? ` · 已选 ${selectedVgpuTotalCount} 张（${selectedVgpuTotalGb} GB）` : ' · 纯 CPU'}`}
         >
-          <div className="space-y-2.5">
-            {(gpus?.gpus.length ?? 0) > 0 && vgpuProfiles.length > 0 && (
-              <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-muted">
-                <span>
-                  宿主机 {gpus?.gpus.length} 卡 · 总显存 <span className="mono text-fg">{hostTotalGb} GB</span> · 当前剩余可分配{' '}
-                  <span className="mono text-ok">{hostFreeGb} GB</span>
-                </span>
-                <button
-                  type="button"
-                  onClick={() => setGpuMode((m) => (m === 'vgpu' ? 'manual' : 'vgpu'))}
-                  className="text-[10.5px] text-accent hover:underline"
-                >
-                  {gpuMode === 'vgpu' ? '切换为手动指定物理卡号' : '返回按 GPU 型号选择'}
-                </button>
-              </div>
-            )}
-
-            {gpuMode === 'vgpu' && vgpuProfiles.length > 0 ? (
-              <div className="space-y-2">
-                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                  {vgpuProfiles.map((p) => {
-                    const count = vgpuCounts[p.id] ?? 0
-                    const canAdd = canFitVgpuCounts({ ...vgpuCounts, [p.id]: count + 1 })
-                    return (
-                      <div
-                        key={p.id}
-                        className={`flex items-center justify-between gap-2 rounded-lg border px-3 py-2 transition-colors ${
-                          count > 0
-                            ? 'border-accent bg-raised'
-                            : 'border-line bg-panel hover:border-strong'
-                        }`}
-                      >
-                        <div className="min-w-0">
-                          <div className="truncate text-[12px] font-medium text-fg">
-                            {p.short_name}{' '}
-                            <span className="mono text-[11px] text-accent">{p.memory_gb}GB</span>
-                            {p.is_full_card && (
-                              <span className="ml-1.5 rounded bg-canvas px-1 py-0.5 text-[9.5px] text-muted">整卡</span>
-                            )}
-                          </div>
-                          <div className="mt-0.5 text-[10px] text-faint">
-                            单实例最多 {p.max_count_for_instance} 张 · 全机可切 {p.total_slices_available} 张
-                          </div>
-                        </div>
-                        <div className="flex shrink-0 items-center gap-1.5">
-                          <button
-                            type="button"
-                            disabled={count <= 0}
-                            onClick={() => adjustVgpuCount(p.id, -1)}
-                            className="mono flex h-6 w-6 items-center justify-center rounded border border-line bg-canvas text-[13px] text-fg hover:border-strong disabled:cursor-not-allowed disabled:opacity-35"
-                            aria-label={`减少 ${p.label}`}
-                          >
-                            -
-                          </button>
-                          <span className="mono w-5 text-center text-[12px] font-medium text-fg">{count}</span>
-                          <button
-                            type="button"
-                            disabled={!canAdd}
-                            onClick={() => adjustVgpuCount(p.id, 1)}
-                            className="mono flex h-6 w-6 items-center justify-center rounded border border-line bg-canvas text-[13px] text-fg hover:border-strong disabled:cursor-not-allowed disabled:opacity-35"
-                            aria-label={`增加 ${p.label}`}
-                          >
-                            +
-                          </button>
-                        </div>
-                      </div>
-                    )
-                  })}
-                </div>
-                <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-line bg-canvas px-3 py-1.5 text-[10.5px] text-muted">
-                  <span>
-                    {selectedVgpuTotalCount > 0
-                      ? `已选：${vgpuProfiles
-                          .filter((p) => (vgpuCounts[p.id] ?? 0) > 0)
-                          .map((p) => `${vgpuCounts[p.id]}× ${p.short_name} (${p.memory_gb}GB)`)
-                          .join(' + ')}（容器内 nvidia-smi / PyTorch 将显示对应型号与显存）`
-                      : '未选择 GPU（将创建纯 CPU 实例）；单张物理卡可切分给多个实例共享，自动校验不超过宿主机容量'}
-                  </span>
-                  {selectedVgpuTotalCount > 0 && (
-                    <button
-                      type="button"
-                      onClick={() => setVgpuCounts({})}
-                      className="shrink-0 text-faint hover:text-fg"
-                    >
-                      清空
-                    </button>
-                  )}
-                </div>
-              </div>
-            ) : (
-              <div className="space-y-2">
-                <div className="flex flex-wrap items-center gap-2">
-                  {(gpus?.gpus ?? []).map((gpu) => {
-                    const blocked = gpu.exclusive || (!gpuShared && gpu.occupied)
-                    return (
-                      <button
-                        key={gpu.index}
-                        type="button"
-                        disabled={blocked}
-                        onClick={() => toggleGpu(gpu.index)}
-                        className={gpuButtonClass(gpuIds.includes(gpu.index))}
-                        title={`${gpu.name}（剩余 ${gpu.free_gb ?? Math.round(gpu.memory_total / 1024)} GB）`}
-                      >
-                        GPU {gpu.index}
-                        {gpu.free_gb !== undefined ? ` · 剩${gpu.free_gb}G` : gpu.shared_only ? ' · 共享' : ''}
-                      </button>
-                    )
-                  })}
-                  {gpus && !gpus.gpus.length && <span className="text-[11px] text-faint">无可用 GPU</span>}
-                </div>
-                {(gpus?.gpus.length ?? 0) > 0 && (
-                  <label className="inline-flex items-center gap-2 text-[11px] text-muted">
-                    <input
-                      type="checkbox"
-                      checked={gpuShared}
-                      onChange={(e) => {
-                        setGpuShared(e.target.checked)
-                        if (!e.target.checked) {
-                          setGpuIds((curr) => curr.filter((id) => !gpus?.gpus.find((g) => g.index === id)?.occupied))
-                        }
-                      }}
-                      className="accent-accent"
-                    />
-                    <span>共享显卡</span>
-                  </label>
-                )}
-              </div>
-            )}
-          </div>
+          <VgpuModelPicker gpus={gpus} counts={vgpuCounts} onChange={setVgpuCounts} />
         </Field>
 
         <Field label="使用时长">
@@ -859,10 +823,14 @@ export function EditInstanceModal({
   const [desktopEnabled, setDesktopEnabled] = useState<boolean>(Boolean(instance.desktop_enabled))
   const [sshUser, setSshUser] = useState(instance.ssh_user)
   const [sshPassword, setSshPassword] = useState('')
-  const [gpuIds, setGpuIds] = useState<number[]>(instance.gpu_ids ?? [])
-  const [gpuShared, setGpuShared] = useState<boolean>(
-    instance.gpu_ids?.length ? Boolean(instance.gpu_shared) : true,
-  )
+  const [vgpuCounts, setVgpuCounts] = useState<Record<string, number>>(() => {
+    const map: Record<string, number> = {}
+    for (const a of instance.gpu_allocations ?? []) {
+      if (a.profile_id) map[a.profile_id] = (map[a.profile_id] ?? 0) + 1
+    }
+    return map
+  })
+  const [vgpuTouched, setVgpuTouched] = useState(false)
   const [cpuLimit, setCpuLimit] = useState<number>(instance.cpu_limit ?? 0)
   const [memoryLimitGb, setMemoryLimitGb] = useState<number>(instance.memory_limit_gb ?? 0)
   const [shmSizeGb, setShmSizeGb] = useState<number>(instance.shm_size_gb ?? 0)
@@ -891,11 +859,14 @@ export function EditInstanceModal({
     }
   }, [instance.image])
 
-  function toggleGpu(index: number) {
-    setGpuIds((curr) =>
-      curr.includes(index) ? curr.filter((id) => id !== index) : [...curr, index].sort((a, b) => a - b),
-    )
-  }
+  useEffect(() => {
+    // 旧版未记录 gpu_allocations 的实例，默认按当前物理卡数回显为整卡规格
+    if (vgpuTouched || (instance.gpu_allocations?.length ?? 0) > 0) return
+    const legacyCount = instance.gpu_ids?.length ?? 0
+    if (legacyCount <= 0 || !gpus?.vgpu_profiles?.length) return
+    const full = gpus.vgpu_profiles.find((p) => p.is_full_card) ?? gpus.vgpu_profiles[gpus.vgpu_profiles.length - 1]
+    if (full) setVgpuCounts({ [full.id]: legacyCount })
+  }, [gpus, instance.gpu_allocations, instance.gpu_ids, vgpuTouched])
 
   const selectedPreset = images.find((item) => item.image === image || item.desktop_image === image)
   const canUseDesktop = Boolean(selectedPreset?.desktop_image) || /ubuntu/i.test(image)
@@ -909,11 +880,22 @@ export function EditInstanceModal({
   }, [canUseDesktop])
 
   const cleanMounts = mounts.filter((m) => m.target.trim().startsWith('/'))
-  const origGpuIds = [...(instance.gpu_ids ?? [])].sort((a, b) => a - b)
-  const curGpuIds = [...gpuIds].sort((a, b) => a - b)
+  const origCountsMap: Record<string, number> = {}
+  for (const a of instance.gpu_allocations ?? []) {
+    if (a.profile_id) origCountsMap[a.profile_id] = (origCountsMap[a.profile_id] ?? 0) + 1
+  }
+  const normalizeCounts = (m: Record<string, number>) =>
+    Object.entries(m)
+      .filter(([, c]) => c > 0)
+      .sort(([a], [b]) => a.localeCompare(b))
+  const gpuChanged = vgpuTouched && JSON.stringify(normalizeCounts(vgpuCounts)) !== JSON.stringify(normalizeCounts(origCountsMap))
+  const editVgpuTotalCount = Object.values(vgpuCounts).reduce((a, b) => a + b, 0)
+  const editVgpuTotalGb = (gpus?.vgpu_profiles ?? []).reduce(
+    (sum, p) => sum + (vgpuCounts[p.id] ?? 0) * p.memory_gb,
+    0,
+  )
   const hardwareChanged =
-    JSON.stringify(curGpuIds) !== JSON.stringify(origGpuIds) ||
-    (curGpuIds.length > 0 ? gpuShared : false) !== Boolean(instance.gpu_shared) ||
+    gpuChanged ||
     cpuLimit !== (instance.cpu_limit ?? 0) ||
     memoryLimitGb !== (instance.memory_limit_gb ?? 0) ||
     shmSizeGb !== (instance.shm_size_gb ?? 0) ||
@@ -933,6 +915,9 @@ export function EditInstanceModal({
     }
     setBusy(true)
     try {
+      const gpuRequests = Object.entries(vgpuCounts)
+        .filter(([, count]) => count > 0)
+        .map(([profile_id, count]) => ({ profile_id, count }))
       const updated = await api.updateInstance(instance.id, {
         name,
         note,
@@ -940,8 +925,7 @@ export function EditInstanceModal({
         desktop_enabled: desktopEnabled && canUseDesktop,
         ssh_user: sshUser.trim(),
         ...(sshPassword ? { ssh_password: sshPassword } : {}),
-        gpu_ids: gpuIds,
-        gpu_shared: gpuIds.length > 0 ? gpuShared : false,
+        ...(gpuChanged ? { gpu_requests: gpuRequests } : {}),
         cpu_limit: cpuLimit,
         memory_limit_gb: memoryLimitGb,
         shm_size_gb: shmSizeGb,
@@ -956,8 +940,6 @@ export function EditInstanceModal({
       setBusy(false)
     }
   }
-
-  const origGpuSet = new Set(instance.gpu_ids ?? [])
 
   return (
     <Modal title="编辑实例" onClose={onClose} width="max-w-2xl">
@@ -1002,38 +984,18 @@ export function EditInstanceModal({
         </Field>
 
         <div className="space-y-3 rounded-xl border border-line bg-canvas p-3.5">
-          <Field label={`GPU${gpuIds.length ? ` · ${gpuIds.length}` : ''}`}>
-            <div className="flex flex-wrap items-center gap-2">
-              {(gpus?.gpus ?? []).map((gpu) => {
-                const mine = origGpuSet.has(gpu.index)
-                const blocked = !mine && (gpu.exclusive || (!gpuShared && gpu.occupied))
-                return (
-                  <button
-                    key={gpu.index}
-                    type="button"
-                    disabled={blocked}
-                    onClick={() => toggleGpu(gpu.index)}
-                    className={gpuButtonClass(gpuIds.includes(gpu.index))}
-                    title={gpu.name}
-                  >
-                    GPU {gpu.index}
-                    {gpu.shared_only ? ' · 共享' : !mine && gpu.occupied ? ' · 占' : ''}
-                  </button>
-                )
-              })}
-              {gpus && !gpus.gpus.length && <span className="text-[11px] text-faint">无可用 GPU</span>}
-            </div>
-            {(gpus?.gpus.length ?? 0) > 0 && (
-              <label className="mt-2 inline-flex items-center gap-2 text-[11px] text-muted">
-                <input
-                  type="checkbox"
-                  checked={gpuShared}
-                  onChange={(e) => setGpuShared(e.target.checked)}
-                  className="accent-accent"
-                />
-                <span>共享显卡</span>
-              </label>
-            )}
+          <Field
+            label={`GPU 型号与数量${editVgpuTotalCount ? ` · 已选 ${editVgpuTotalCount} 张（${editVgpuTotalGb} GB）` : ' · 纯 CPU'}`}
+          >
+            <VgpuModelPicker
+              gpus={gpus}
+              counts={vgpuCounts}
+              onChange={(next) => {
+                setVgpuTouched(true)
+                setVgpuCounts(next)
+              }}
+              excludeInstance={instance}
+            />
           </Field>
 
           <div className="grid grid-cols-3 gap-3">

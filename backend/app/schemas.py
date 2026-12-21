@@ -109,6 +109,7 @@ class UpdateInstanceRequest(BaseModel):
     note: Optional[str] = Field(default=None, max_length=512)
     image: Optional[str] = Field(default=None, min_length=1, max_length=255)
     gpu_ids: Optional[List[int]] = None
+    gpu_requests: Optional[List[GpuSpecRequest]] = None
     gpu_shared: Optional[bool] = None
     cpu_limit: Optional[int] = Field(default=None, ge=0, le=256)
     memory_limit_gb: Optional[int] = Field(default=None, ge=0, le=2048)

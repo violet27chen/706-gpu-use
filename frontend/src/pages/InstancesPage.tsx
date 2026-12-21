@@ -122,6 +122,8 @@ function utilDotColor(util: number): string {
 // 完整的算力/显存/温度/功耗信息移到「实例详情」弹窗中展示
 function GpuChips({ instance, gpuMap }: { instance: Instance; gpuMap: Map<number, Gpu> }) {
   if (instance.status !== 'running' || !instance.gpu_ids.length) return null
+  const allocs = instance.gpu_allocations ?? []
+  const allocByPhys = new Map(allocs.map((a) => [a.physical_gpu_id, a]))
   const metrics = instance.gpu_ids
     .map((id) => gpuMap.get(id))
     .filter((g): g is Gpu => Boolean(g))
@@ -130,22 +132,26 @@ function GpuChips({ instance, gpuMap }: { instance: Instance; gpuMap: Map<number
   return (
     <div
       className="mt-1 flex flex-wrap gap-1"
-      title={instance.gpu_shared ? '共享卡显示的是对应物理 GPU 的实时占用率' : '物理 GPU 实时占用率'}
+      title={instance.gpu_shared ? '显示对应虚拟 GPU 切片的显存上限与物理卡实时利用率' : 'GPU 实时状态'}
     >
       {metrics.map((gpu) => {
+        const alloc = allocByPhys.get(gpu.index)
         const util = Math.max(0, Math.min(100, Math.round(gpu.utilization || 0)))
-        const usedGiB = (gpu.memory_used / 1024).toFixed(1)
-        const totalGiB = (gpu.memory_total / 1024).toFixed(0)
+        const limitGb = alloc ? alloc.memory_gb : Math.round(gpu.memory_total / 1024)
+        const usedGiB = Math.min(limitGb, gpu.memory_used / 1024).toFixed(1)
+        const label = alloc
+          ? `${alloc.model_name.replace('NVIDIA GeForce ', '').replace('NVIDIA ', '').replace(/\s+\d+GB$/i, '')}`
+          : `${limitGb}G`
         return (
           <span
             key={gpu.index}
             className="mono inline-flex items-center gap-1 rounded border border-line bg-raised px-1.5 py-0.5 text-[9px] leading-tight text-fg"
           >
             <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${utilDotColor(util)}`} />
-            G{gpu.index}
+            {label}
             <span className="text-muted">{util}%</span>
             <span className="text-faint">
-              {usedGiB}/{totalGiB}G
+              {usedGiB}/{limitGb}G
             </span>
             {gpu.temperature > 0 && (
               <span className={tempTextColor(gpu.temperature)}>{gpu.temperature}°</span>

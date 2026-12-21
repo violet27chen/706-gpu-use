@@ -911,22 +911,60 @@ def update_instance(
     image_or_desktop_changed = False
     was_running = instance.status == "running"
 
-    new_gpu_ids = sorted(set(payload.gpu_ids)) if payload.gpu_ids is not None else sorted(instance.gpu_ids or [])
-    if payload.gpu_ids is not None and new_gpu_ids != sorted(instance.gpu_ids or []):
-        if new_gpu_ids:
-            gpus = collect_gpus()
-            max_index = max((gpu["index"] for gpu in gpus), default=-1)
-            if any(g < 0 or g > max_index for g in new_gpu_ids):
-                raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="GPU 编号超出物理卡范围")
-        hardware_changed = True
-        changed.append("GPU")
+    orig_allocs = list(instance.gpu_allocations or []) if isinstance(instance.gpu_allocations, list) else []
+    new_gpu_allocations = list(orig_allocs)
+    new_gpu_ids = sorted(set(instance.gpu_ids or []))
+    new_gpu_shared = bool(instance.gpu_shared)
+    using_vgpu_update = payload.gpu_requests is not None
 
-    new_gpu_shared = bool(payload.gpu_shared) if payload.gpu_shared is not None else bool(instance.gpu_shared)
-    if not new_gpu_ids:
-        new_gpu_shared = False
-    if new_gpu_shared != bool(instance.gpu_shared):
-        hardware_changed = True
-        changed.append("共享模式")
+    if using_vgpu_update:
+        raw_reqs = [
+            {"profile_id": item.profile_id, "count": item.count}
+            for item in (payload.gpu_requests or [])
+            if item.count > 0
+        ]
+        old_sig = sorted(
+            (str(a.get("profile_id") or ""), int(a.get("memory_gb") or 0))
+            for a in orig_allocs
+            if isinstance(a, dict)
+        )
+        if raw_reqs:
+            gpus = collect_gpus()
+            planned_allocs, planned_ids, planned_shared = vgpu.plan_vgpu_allocations(
+                db, gpus, raw_reqs, exclude_instance_id=instance.id
+            )
+            new_sig = sorted((str(a["profile_id"]), int(a["memory_gb"])) for a in planned_allocs)
+            if new_sig != old_sig or not orig_allocs:
+                new_gpu_allocations = planned_allocs
+                new_gpu_ids = planned_ids
+                new_gpu_shared = planned_shared
+                hardware_changed = True
+                changed.append("GPU")
+        else:
+            if orig_allocs or (instance.gpu_ids or []):
+                new_gpu_allocations = []
+                new_gpu_ids = []
+                new_gpu_shared = False
+                hardware_changed = True
+                changed.append("GPU")
+    else:
+        if payload.gpu_ids is not None:
+            new_gpu_ids = sorted(set(payload.gpu_ids))
+            if new_gpu_ids != sorted(instance.gpu_ids or []):
+                if new_gpu_ids:
+                    gpus = collect_gpus()
+                    max_index = max((gpu["index"] for gpu in gpus), default=-1)
+                    if any(g < 0 or g > max_index for g in new_gpu_ids):
+                        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="GPU 编号超出物理卡范围")
+                new_gpu_allocations = []
+                hardware_changed = True
+                changed.append("GPU")
+        new_gpu_shared = bool(payload.gpu_shared) if payload.gpu_shared is not None else bool(instance.gpu_shared)
+        if not new_gpu_ids:
+            new_gpu_shared = False
+        if new_gpu_shared != bool(instance.gpu_shared):
+            hardware_changed = True
+            changed.append("共享模式")
 
     new_cpu = int(payload.cpu_limit) if payload.cpu_limit is not None else int(instance.cpu_limit or 0)
     if payload.cpu_limit is not None and new_cpu != int(instance.cpu_limit or 0):
@@ -1016,12 +1054,13 @@ def update_instance(
                 detail="修改硬件、挂载或镜像配置需要重启实例生效",
             )
         _check_user_gpu_quota(db, owner, new_gpu_ids, exclude_instance_id=instance.id)
-        conflict = _check_gpu_conflict(db, new_gpu_ids, new_gpu_shared, exclude_instance_id=instance.id)
-        if conflict:
-            raise HTTPException(
-                status_code=status.HTTP_409_CONFLICT,
-                detail=f"GPU {', '.join(str(g) for g in sorted(conflict))} 已被占用",
-            )
+        if not using_vgpu_update:
+            conflict = _check_gpu_conflict(db, new_gpu_ids, new_gpu_shared, exclude_instance_id=instance.id)
+            if conflict:
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail=f"GPU {', '.join(str(g) for g in sorted(conflict))} 已被占用",
+                )
 
     instance.name = payload.name if payload.name is not None else instance.name
     if payload.note is not None:
@@ -1029,6 +1068,7 @@ def update_instance(
     instance.ssh_user = new_ssh_user
     instance.ssh_password = new_password
     instance.gpu_ids = new_gpu_ids
+    instance.gpu_allocations = new_gpu_allocations
     instance.gpu_shared = new_gpu_shared
     instance.cpu_limit = new_cpu
     instance.memory_limit_gb = new_mem

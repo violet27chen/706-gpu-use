@@ -95,6 +95,7 @@ export interface UpdateInstancePayload {
   note?: string
   image?: string
   gpu_ids?: number[]
+  gpu_requests?: { profile_id: string; count: number }[]
   gpu_shared?: boolean
   cpu_limit?: number
   memory_limit_gb?: number
