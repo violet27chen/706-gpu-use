@@ -500,7 +500,6 @@ function PersonalOverview({
       (typeof inst.expires_in_seconds === 'number' && inst.expires_in_seconds > 0 && inst.expires_in_seconds <= 3 * 86400),
   )
 
-  const gpuQuotaValue = user.max_gpus > 0 ? `${usedGpus} / ${user.max_gpus} 张` : `${usedGpus} 张`
   const instQuotaValue = user.max_instances > 0 ? `${ownInstances.length} / ${user.max_instances}` : `${ownInstances.length} 个`
 
   return (
@@ -525,7 +524,7 @@ function PersonalOverview({
 
       <div className="grid grid-cols-2 gap-px overflow-hidden rounded-xl border border-line bg-line md:grid-cols-4">
         <Stat label="运行中实例" value={`${runningCount} / ${myInstances.length}`} sub="含本人及共创实例" />
-        <Stat label="已用 GPU" value={gpuQuotaValue} sub={user.max_gpus > 0 ? '个人配额上限' : '配额不限'} />
+        <Stat label="已用 GPU" value={`${usedGpus} 张`} sub="全规格无限制" />
         <Stat label="个人实例配额" value={instQuotaValue} sub={user.max_instances > 0 ? '名下实例上限' : '配额不限'} />
         <Stat
           label="到期提醒"
