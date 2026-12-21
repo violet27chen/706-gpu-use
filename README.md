@@ -1,27 +1,34 @@
 # 706工坊算力平台
 
-面向实验室/工坊内网的单机多用户 GPU 算力池管理平台。把多卡 Linux 服务器的物理 GPU 通过 Docker 容器分发给成员，用于模型训练、推理与图形桌面开发。GPU 数量、型号、显存、温度与利用率全部实时读取 `nvidia-smi`，增减卡无需改动代码或配置。
+面向实验室/工坊内网的单机多用户 GPU 算力池管理平台。把多卡 Linux 服务器的 GPU 算力通过 Docker 容器按需分发给成员，用于模型训练、推理与图形桌面开发。物理 GPU 数量、型号、显存、温度与利用率实时读取 `nvidia-smi`，增减卡无需改动代码或配置。
 
-技术栈：Python 3 + FastAPI + SQLAlchemy + SQLite + Docker SDK + JWT + MCP；React 18 + Vite + TypeScript + Tailwind CSS + Lucide React。前端产物由 FastAPI 统一托管，单端口访问（默认 `80`）。
+技术栈：Python 3 + FastAPI + SQLAlchemy + SQLite + Docker SDK + JWT + MCP + C (`lib706vgpu.so`)；React 18 + Vite + TypeScript + Tailwind CSS + Lucide React。前端产物由 FastAPI 统一托管，单端口访问（默认 `80`）。
 
 ---
 
 ## 核心特性
 
-- **实时硬件监控与预警**：3 秒静默刷新主机 CPU、内存、磁盘、系统负载、运行时间及全部物理 GPU 状态，超阈值自动在顶栏与概览页告警。
+- **多型号 GPU 按需分配与显存隔离（`lib706vgpu.so`）**：
+  - 支持按显卡型号与数量申请（24GB 宿主机自动提供 4GB `GTX 1650`、6GB `RTX 3050`、8GB `RTX 4060` / `RTX 3070`、10GB `RTX 3080`、12GB `RTX 3060` / `RTX 4070`、16GB `RTX 4060 Ti` / `RTX 4080` / `Tesla T4`、20GB `RTX A4500`、24GB `RTX 3090` / `RTX 4090 D` / `L4`；大显存宿主机自动扩展至 32GB `RTX 5090`、48GB `RTX 6000 Ada`、80GB `A100` / `H100`），支持同实例多型号混选；
+  - **严格显存不超卖调度**：运行中与初始化中的实例按申请显存独立预留（单张物理卡总预留 ≤ 物理显存），停机或到期后立即释放，避免同卡邻居相互挤爆显存（OOM）；个人 GPU 配额默认不限制，仅受当前可用资源约束；
+  - **容器内 NVML / CUDA 拦截库**：内置编译好的 `lib706vgpu.so`，通过 `/etc/ld.so.preload` + `dlsym` 钩子 + `/etc/706-vgpu.conf` 兜底，兼容现代 NVIDIA 驱动（如 550/570/620+），让容器内 `nvidia-smi`、`pynvml`、PyTorch、vLLM、Ollama 准确显示分配的显卡型号、显存上限与容器级已用显存。
+- **角色分级概览与隔离**：
+  - **管理员**拥有「系统概览」物理主机监控（CPU、内存、磁盘、负载、各物理卡温度/利用率/历史曲线与超阈值告警），并可一键切换查看「我的实例」；
+  - **普通成员**默认进入「我的概览」，聚焦个人/共创实例、配额状态与各型号 GPU 当前可开张数，不暴露宿主机硬件监控与底层映射信息。
 - **独立内网 IP 实例（ipvlan L2）**：每个实例从局域网 IP 池分配独立 IP，SSH 固定 `22` 端口、Web VNC 固定 `6080` 端口，无需宿主机端口映射；平台自动创建宿主机 `ipvl706` shim 接口与 `/32` 路由，实现宿主机与实例互通。
 - **多系统基础与 GNOME 桌面镜像**：内置 Ubuntu 22.04/24.04、CentOS 7、Rocky Linux 9（CentOS 9 兼容）、PyTorch、TensorFlow、Transformers、CUDA、vLLM、Ollama 及 YOLO 全系列预设镜像；Ubuntu 22.04/24.04、CentOS 7、Rocky Linux 9 均支持一键切换为预装 GNOME + noVNC 的桌面镜像。
 - **实例共创与零停机转移**：
-  - **实例共创**：支持创建者直接添加合作者，或其他成员点击「申请共创」；创建者/管理员通过页面顶部待审批提示条或「合作者」弹窗一键通过/拒绝，合作者拥有启动、停止、重启、编辑、Web 终端、文件管理、桌面、提交镜像、查看 Loss 等完整使用权限，仅不可销毁或转移实例。
+  - **实例共创**：支持创建者直接添加合作者，或其他成员点击「申请共创」；创建者/管理员通过页面顶部待审批提示条或「合作者」弹窗一键通过/拒绝，合作者拥有启动、停止、重启、编辑、Web 终端、文件管理、桌面、提交镜像、查看 Loss 等完整使用权限，仅不可销毁或转移实例；
   - **实例转移**：创建者或管理员可将实例零停机转移给其他成员，保留容器运行状态与宿主机 `/data` 持久化目录。
-- **实例租期与 14 天到期恢复**：支持自定义实例使用时长（默认 7 天，最长 10 年）；到期后自动停止并保留 14 天，期间可一键续期恢复，超期后才连同 `/data` 目录清理。
-- **Web 终端、文件管理与训练 Loss 面板**：
+- **实例租期、空闲回收与 14 天到期恢复**：支持自定义实例使用时长（默认 7 天，最长 10 年）；到期后自动停止并保留 14 天，期间可一键续期恢复，超期后才连同 `/data` 目录清理；支持后台 GPU 空闲检测告警与可选自动停机。
+- **Web 终端、文件管理、内置 SFTP 与训练 Loss 面板**：
   - 独立路由与分栏式 Web SSH 终端（真实容器 `bash` + Tab 补全 + 语法高亮）；
-  - 可视化文件管理（浏览、上传、下载、新建目录、在线编辑文本）；
+  - 可视化文件管理（浏览、上传、下载、新建目录、在线编辑文本）及内置 SFTP 服务（默认端口 `2222`）；
+  - 公共只读数据集 `/datasets` 与公共缓存 `/cache` 自动挂载；
   - 训练 Loss 监控（自动扫描 `/data` 下常见训练日志并绘制曲线）。
-- **AI 助手接入（MCP v1.4 + 提示词 + 微信 OpenClaw）**：
-  - 内置标准 **MCP Streamable HTTP** 服务端（`/mcp`，协议 `2024-11-05` / `2025-03-26`，服务版本 `1.4.0`），提供 17 个成员工具（含实例启停、共创审批、转移、GPU/镜像查询等）与 2 个管理员专属工具，并按角色动态下发系统指令；
-  - 支持外部 AI 提示词一键复制（单实例或全账号，按角色区分提示词）；
+- **AI 助手接入（MCP v1.6 + 提示词 + 微信 OpenClaw）**：
+  - 内置标准 **MCP Streamable HTTP** 服务端（`/mcp`，协议 `2024-11-05` / `2025-03-26`，服务版本 `1.6.0`），支持按显卡型号申请实例、实例启停/续期/共创审批/转移、GPU 库存与镜像查询等工具；所有对外 AI 接口自动脱敏宿主机与底层调度字段，并明确 `0` 配额为「不限制」；
+  - 支持外部 AI 提示词一键复制（单实例或全账号，按角色区分）；
   - 内置专属微信助手（OpenClaw 容器编排与私聊控制）。
 - **全页面独立路由**：所有主页面、子标签与实例终端均绑定独立 URL，支持直接打开、刷新保持、浏览器前进后退与登录后自动回跳。
 
@@ -33,8 +40,8 @@
 | --- | --- | --- |
 | `/login` | 登录页 | 账号登录，支持登录后回跳原访问路径 |
 | `/register` | 自助注册页 | `ALLOW_REGISTRATION=true` 时开放 |
-| `/dashboard` | 系统概览 | 主机资源监控、GPU 实时状态与告警 |
-| `/instances` | 实例管理（全部） | 查看全部实例、创建实例、右键菜单、待审批共创条 |
+| `/dashboard` | 系统概览 / 我的概览 | 管理员查看主机监控与告警（可切「我的实例」）；普通成员查看个人实例与各型号 GPU 可开库存 |
+| `/instances` | 实例管理（全部） | 查看全部实例、按型号创建实例、右键菜单、待审批共创条 |
 | `/instances/mine` | 实例管理（我的与共创） | 仅显示本人拥有或参与共创的实例 |
 | `/instances/others` | 实例管理（其他成员） | 查看其他成员实例，可一键申请共创 |
 | `/instances/:id/terminal` | 实例 Web 终端 | 直达指定实例的 Web SSH 终端 |
@@ -43,9 +50,9 @@
 | `/assistant/openclaw`（别名 `/openclaw`） | AI 助手（微信专属助手） | 启动与管理个人 OpenClaw 微信助手实例 |
 | `/storage` | 文件管理 | 浏览和管理宿主机持久化 `/data` 文件 |
 | `/images` | 镜像管理 | 查看本地镜像、拉取镜像、提交容器为新镜像 |
-| `/users` | 成员管理（管理员） | 新建/启停/删除成员、重置密码、调整 GPU 与实例配额 |
+| `/users` | 成员管理（管理员） | 新建/启停/删除成员、重置密码、调整实例配额 |
 | `/logs` | 操作日志（管理员） | 查看平台操作审计记录 |
-| `/settings` | 账户设置 | 修改登录密码、切换亮暗主题 |
+| `/settings` | 账户设置 | 修改登录密码、查看个人配额、切换亮暗主题 |
 | `/guide`（别名 `/docs`） | 使用文档 | 交互式平台指南与宣传短片（支持 `#film` `#assistant` `#multi-gpu` `#storage-lease` `#loss`） |
 
 ---
@@ -54,35 +61,41 @@
 
 ```text
 .
-├── Dockerfile                 # 多阶段构建：Node 构建前端 → Python 运行后端
+├── Dockerfile                 # 三阶段构建：Node 构建前端 + GCC 编译 lib706vgpu.so → Python 运行后端
 ├── docker-compose.yml         # 平台服务 compute，挂载 docker.sock / 数据卷 / nvidia-smi
 ├── .env.example               # 环境变量模板
 ├── README.md
 ├── backend/
 │   ├── requirements.txt
+│   ├── vgpu/
+│   │   └── libvgpu.c          # NVML / CUDA / dlsym 显存切分与显卡型号改写拦截库源码
 │   └── app/
-│       ├── main.py            # FastAPI 入口、启动对账、租期回收调度、SPA 托管
+│       ├── main.py            # FastAPI 入口、vGPU 库同步、启动对账、SPA 托管
 │       ├── config.py          # 全部配置项、网络自动探测、预设与桌面镜像清单
 │       ├── database.py        # SQLAlchemy / SQLite 会话与自动迁移
 │       ├── models.py          # User / Instance / InstanceCollaborator / OperationLog 等
 │       ├── schemas.py         # Pydantic 请求与响应模型
 │       ├── auth.py            # bcrypt + JWT + 角色权限依赖
 │       ├── gpu.py             # nvidia-smi 实时采集
-│       ├── docker_client.py   # GPU 透传、ipvlan 网络、初始化脚本、Labels 对账
+│       ├── vgpu.py            # 显卡型号目录、不超卖装箱调度、拦截库同步与环境变量构建
+│       ├── monitor.py         # GPU 历史采集、OOM 检测与空闲回收后台线程
+│       ├── sftp_server.py     # 内置 SFTP 文件传输服务
+│       ├── docker_client.py   # GPU 挂载、lib706vgpu.so 注入、ipvlan 网络、初始化脚本与对账
 │       ├── network_shim.py    # 宿主机 ipvlan shim 接口与实例 /32 路由
-│       ├── serializers.py     # 实例/合作者/用户输出格式化
+│       ├── serializers.py     # 实例/合作者/用户输出格式化（含配额可读标签）
 │       ├── utils.py           # 密码与令牌工具、操作日志
 │       └── routers/
 │           ├── auth.py        # 登录 / 注册 / 当前用户 / 改密
-│           ├── gpus.py        # GPU 与主机指标
+│           ├── gpus.py        # GPU 型号库存与管理员主机监控接口
 │           ├── instances.py   # 实例 CRUD、启停重启销毁、续期、转移、共创审批、Loss
 │           ├── files.py       # 实例文件浏览与读写
+│           ├── storage.py     # 持久化目录与公共数据集管理
 │           ├── terminal.py    # WebSocket Web SSH 终端与补全
 │           ├── images.py      # 本地镜像、拉取与容器提交
 │           ├── users.py       # 成员与配额管理、用户选项列表
-│           ├── mcp.py         # MCP v1.4 Streamable HTTP 服务端
+│           ├── mcp.py         # MCP v1.6 Streamable HTTP 服务端
 │           ├── openclaw.py    # 微信 OpenClaw 专属助手管理
-│           └── misc.py        # 预设镜像 / 操作日志 / 公开配置
+│           └── misc.py        # 预设镜像 / 操作日志 / 管理员系统指标 / 公开配置
 ├── frontend/
 │   ├── package.json
 │   ├── vite.config.ts         # 本地开发 /api 代理到 127.0.0.1:8000
@@ -123,8 +136,8 @@ bash deploy/install.sh
 2. 安装基础依赖、Docker Engine 与 Docker Compose 插件；
 3. 检查并安装 NVIDIA 驱动（如需重启会提示，重启后重跑脚本会自动跳过已完成步骤）及 `nvidia-container-toolkit`；
 4. 自动探测可用国内 Docker 镜像加速站并合并写入 `/etc/docker/daemon.json`；
-5. 交互式生成 `.env`（访问地址 `PUBLIC_HOST`、端口 `API_PORT`、管理员账号密码、是否构建 GNOME 桌面镜像，支持选择全部 4 个 / 仅 Ubuntu / 仅 CentOS 7 + Rocky 9 / 跳过；实例网络留空自动探测）；
-6. 运行 `deploy/preflight.sh` 预检并执行 `docker compose up -d --build`；
+5. 交互式生成 `.env`（访问地址 `PUBLIC_HOST`、端口 `API_PORT`、管理员账号密码、是否构建 GNOME 桌面镜像；实例网络留空自动探测）；
+6. 运行 `deploy/preflight.sh` 预检并执行 `docker compose up -d --build`（自动构建前端并编译 `lib706vgpu.so`）；
 7. 自动预拉取平台预设镜像（含 Ubuntu、CentOS 7、Rocky Linux 9 与 YOLO 全系列，设置 `SKIP_PREPULL=1` 可跳过）；
 8. 按选择构建对应 GNOME 桌面镜像；
 9. 安装 `crontab @reboot` 开机自启动并在启用 `ufw` 时放行平台端口。
@@ -138,7 +151,7 @@ bash deploy/preflight.sh
 docker compose up -d --build
 ```
 
-启动后访问 `http://<服务器IP>`（默认管理员 `admin` / `admin706`，请首次登录后在「账户设置」修改密码）。
+启动后访问 `http://<服务器IP>`（默认管理员 `admin` / `admin706`，请首次登录后在「账户设置」修改密码）。控制台启动时会自动将内置 `lib706vgpu.so` 同步到 `/data/gpu_users/.706_vgpu/lib706vgpu.so` 供所有新创建的 GPU 实例只读挂载。
 
 ---
 
@@ -185,6 +198,7 @@ PRESET_REGISTRY=docker.m.daocloud.io sh deploy/desktop/build.sh centos7 rocky9
 | `ADMIN_USER` / `ADMIN_PASSWORD` | `admin` / `admin706` | 首次启动初始化的管理员账号与密码 |
 | `JWT_SECRET` | 内置值 | 生产环境必须改为长随机字符串 |
 | `PUBLIC_HOST` / `API_PORT` | 自动探测 / `80` | 平台访问地址与监听端口（`network_mode: host`） |
+| `JOB_SFTP_PORT` | `2222` | 平台内置 SFTP 服务监听端口 |
 | `INSTANCE_NETWORK` | `706-lan` | 实例 ipvlan Docker 网络名 |
 | `INSTANCE_NET_PARENT` | 自动探测 | 宿主机物理网卡；留空按默认路由网卡探测 |
 | `INSTANCE_SUBNET` / `INSTANCE_GATEWAY` | 自动探测 | 实例局域网网段与网关 |
@@ -192,11 +206,14 @@ PRESET_REGISTRY=docker.m.daocloud.io sh deploy/desktop/build.sh centos7 rocky9
 | `INSTANCE_SHIM_IFACE` / `INSTANCE_SHIM_IP` | `ipvl706` / `.250` | 宿主机与实例互通的 shim 接口与地址 |
 | `INSTANCE_DEFAULT_DURATION_DAYS` | `7` | 新建实例默认租期（天），最长 `INSTANCE_MAX_DURATION_DAYS`（默认 `3650`） |
 | `INSTANCE_RETENTION_DAYS` | `14` | 实例到期停止后的数据保留天数 |
+| `DEFAULT_IDLE_STOP_HOURS` | `0` | GPU 空闲自动停机小时数（`0` 表示仅告警不自动停止） |
+| `GPU_USER_DIR` | `/data/gpu_users` | 宿主机与控制台容器同路径的实例持久化目录（兼存 `.706_vgpu/lib706vgpu.so`） |
+| `SHARED_DATASETS_DIR` / `SHARED_CACHE_DIR` | `/data/shared_datasets` / `/data/shared_cache` | 所有实例共享的只读数据集目录与模型/依赖缓存目录 |
 | `HOST_DATA_DIR` | `./data` | 宿主机数据库目录（挂载到容器 `/app/data`） |
 | `PRESET_REGISTRY` | `docker.m.daocloud.io` | 预设镜像主镜像站 |
 | `IMAGE_PULL_MIRRORS` | 内置国内多站 | 主站失败时的回退镜像站列表（逗号分隔） |
 | `ALLOW_REGISTRATION` | `true` | 是否开放登录页自助注册 |
-| `REGISTER_MAX_GPUS` / `REGISTER_MAX_INSTANCES` | `2` / `3` | 自助注册用户默认配额 |
+| `REGISTER_MAX_INSTANCES` | `0` | 自助注册用户默认最大实例数（`0` 表示不限制） |
 
 ---
 
@@ -229,4 +246,5 @@ docker ps -a --filter label=workshop706.managed=true
 
 - 平台使用 `network_mode: host`，直接监听宿主机 `API_PORT`；实例容器通过 ipvlan L2 拥有独立局域网 IP，SSH（`22`）与 noVNC（`6080`）直接由实例 IP 提供服务，请在路由器/DHCP 服务器上预留实例 IP 池与 shim 地址。
 - 宿主机持久化目录 `/data/gpu_users/<用户名>/<实例名>` 挂载到容器 `/data`；销毁实例只删除容器、保留数据目录（到期超过 14 天未续期的自动回收除外）。
+- 若通过 `docker cp` 热更新 `backend/vgpu/libvgpu.c` 而未重跑 `docker compose up -d --build`，需在控制台容器内重新执行 `gcc -shared -fPIC -O2 -Wall -o /app/vgpu/lib706vgpu.so /app/vgpu/libvgpu.c -ldl` 并重启控制台以自动同步到 `/data/gpu_users/.706_vgpu/lib706vgpu.so`。
 - 若宿主机 NVIDIA 驱动的 `libnvidia-ml.so.1` 不在 `/usr/lib/x86_64-linux-gnu/`，请同步调整 `docker-compose.yml` 的挂载路径。
