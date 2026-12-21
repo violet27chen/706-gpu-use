@@ -195,8 +195,35 @@ export function InstancesPage({
     action: 'start' | 'stop' | 'restart'
   } | null>(null)
   const [ownerFilter, setOwnerFilter] = useState<string>('all')
-  const [scopeTab, setScopeTab] = useState<'all' | 'mine' | 'others'>('all')
+  const readScopeFromPath = (): 'all' | 'mine' | 'others' => {
+    const p = window.location.pathname.replace(/\/+$/, '') || '/'
+    if (p === '/instances/mine') return 'mine'
+    if (p === '/instances/others') return 'others'
+    return 'all'
+  }
+  const [scopeTab, setScopeTab] = useState<'all' | 'mine' | 'others'>(readScopeFromPath)
   const [busyId, setBusyId] = useState<number | null>(null)
+
+  const selectScopeTab = (next: 'all' | 'mine' | 'others') => {
+    setScopeTab(next)
+    if (next !== 'all') setOwnerFilter('all')
+    const target = next === 'all' ? '/instances' : `/instances/${next}`
+    if (window.location.pathname !== target) {
+      window.history.pushState(null, '', target)
+    }
+  }
+
+  useEffect(() => {
+    const onPop = () => {
+      const p = window.location.pathname.replace(/\/+$/, '') || '/'
+      if (/^\/instances\/\d+\/terminal$/.test(p)) return
+      if (p === '/instances' || p === '/instances/mine' || p === '/instances/others') {
+        setScopeTab(readScopeFromPath())
+      }
+    }
+    window.addEventListener('popstate', onPop)
+    return () => window.removeEventListener('popstate', onPop)
+  }, [])
 
   useEffect(() => {
     if (initialImage) {
@@ -707,10 +734,7 @@ export function InstancesPage({
                   <button
                     key={id}
                     type="button"
-                    onClick={() => {
-                      setScopeTab(id)
-                      if (id !== 'all') setOwnerFilter('all')
-                    }}
+                    onClick={() => selectScopeTab(id)}
                     className={`h-full rounded-md px-2.5 transition-colors ${
                       scopeTab === id
                         ? 'bg-panel font-medium text-accent shadow-sm'

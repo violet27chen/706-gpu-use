@@ -82,8 +82,9 @@ cat <<EOF
   6) 生成 .env 配置（访问地址 / 端口 / 管理员密码 / 自动探测实例网络）
   7) 运行部署预检 deploy/preflight.sh
   8) 构建并启动平台（docker compose up -d --build），等待页面可访问
-  9) 预拉取全部平台预设镜像（含 YOLO 全系列训练镜像），避免建实例时等待
- 10) 安装开机自启动（crontab @reboot）
+  9) 预拉取全部平台预设镜像（含 Ubuntu / CentOS 7 / Rocky Linux 9 与 YOLO 全系列）
+ 10) 可选构建 GNOME 桌面镜像（支持 Ubuntu 22.04/24.04、CentOS 7、Rocky Linux 9）
+ 11) 安装开机自启动（crontab @reboot）与防火墙放行
 ============================================================
 EOF
 printf '\n'
@@ -393,8 +394,13 @@ else
   IN_ADMIN="${IN_ADMIN:-admin}"
   read -r -s -p "  管理员密码 ADMIN_PASSWORD [留空使用默认 admin706，建议登录后修改]: " IN_PW; printf '\n'
   IN_PW="${IN_PW:-admin706}"
-  read -r -p "  是否现在构建 Ubuntu 桌面镜像（预装 GNOME，较慢，可稍后执行 sh deploy/desktop/build.sh）？[y/N]: " BUILD_DESKTOP || true
-  case "${BUILD_DESKTOP:-}" in y|Y|yes|YES) BUILD_DESKTOP=1 ;; *) BUILD_DESKTOP=0 ;; esac
+  read -r -p "  是否现在构建 GNOME 桌面镜像（a=全部4个 / u=Ubuntu 22.04+24.04 / c=CentOS 7+Rocky 9 / N=跳过）[N]: " BUILD_DESKTOP_CHOICE || true
+  case "${BUILD_DESKTOP_CHOICE:-}" in
+    a|A|all|ALL|y|Y|yes|YES) BUILD_DESKTOP_TARGETS="24.04 22.04 centos7 rocky9" ;;
+    u|U|ubuntu|UBUNTU) BUILD_DESKTOP_TARGETS="24.04 22.04" ;;
+    c|C|centos|CENTOS|rocky|ROCKY) BUILD_DESKTOP_TARGETS="centos7 rocky9" ;;
+    *) BUILD_DESKTOP_TARGETS="" ;;
+  esac
   JWT="$(head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n')"
   set_env_value PUBLIC_HOST "$IN_HOST"
   set_env_value API_PORT "$IN_PORT"
@@ -430,7 +436,7 @@ ok "镜像站：$PRESET_REGISTRY"
 
 # ---------- 7. 预检 ----------
 step "运行部署预检（deploy/preflight.sh）"
-chmod +x "$PROJECT_DIR/deploy/preflight.sh" "$PROJECT_DIR/deploy/autostart.sh" "$PROJECT_DIR/deploy/install.sh" "$PROJECT_DIR/deploy/pull-presets.sh" 2>/dev/null || true
+chmod +x "$PROJECT_DIR/deploy/preflight.sh" "$PROJECT_DIR/deploy/autostart.sh" "$PROJECT_DIR/deploy/install.sh" "$PROJECT_DIR/deploy/pull-presets.sh" "$PROJECT_DIR/deploy/desktop/build.sh" 2>/dev/null || true
 # preflight 会用 docker 命令；当前会话的 docker 组尚未生效，所以以 root 权限运行
 if ! sudo_run env ENV_FILE="$ENV_FILE" bash "$PROJECT_DIR/deploy/preflight.sh"; then
   echo ""
@@ -462,11 +468,11 @@ if [ "$READY" != "1" ]; then
 fi
 ok "平台已响应（HTTP $CODE）"
 
-# ---------- 8.5 预拉取平台预设镜像（含全部 YOLO 主力镜像） ----------
+# ---------- 8.5 预拉取平台预设镜像（含 Ubuntu / CentOS 7 / Rocky 9 与 YOLO 全系列） ----------
 if [ "${SKIP_PREPULL:-0}" = "1" ]; then
   info "已设置 SKIP_PREPULL=1，跳过预设镜像预拉取（稍后可执行 sudo bash deploy/pull-presets.sh）"
 else
-  step "预拉取平台预设镜像（含全部 YOLO 训练镜像，耗时视网速而定）"
+  step "预拉取平台预设镜像（含 Ubuntu / CentOS 7 / Rocky Linux 9 与 YOLO 训练镜像）"
   if (cd "$PROJECT_DIR" && sudo_run env ENV_FILE="$ENV_FILE" PRESET_REGISTRY="$PRESET_REGISTRY" bash "$PROJECT_DIR/deploy/pull-presets.sh"); then
     ok "所有预设镜像已预拉取到宿主机本地缓存"
   else
@@ -474,16 +480,19 @@ else
   fi
 fi
 
-# ---------- 9. 可选：构建桌面镜像 ----------
-if [ "${BUILD_DESKTOP:-0}" = "1" ]; then
-  step "构建预装 GNOME 桌面的 Ubuntu 镜像（22.04 / 24.04）"
-  if (cd "$PROJECT_DIR" && sudo_run env PRESET_REGISTRY="$PRESET_REGISTRY" sh deploy/desktop/build.sh); then
-    ok "桌面镜像构建完成：workshop706/desktop:22.04、workshop706/desktop:24.04"
+# ---------- 9. 可选：构建 GNOME 桌面镜像（Ubuntu 22.04/24.04 / CentOS 7 / Rocky Linux 9） ----------
+if [ -n "${BUILD_DESKTOP_TARGETS:-}" ]; then
+  step "构建预装 GNOME 桌面镜像（目标：$BUILD_DESKTOP_TARGETS）"
+  # shellcheck disable=SC2086
+  if (cd "$PROJECT_DIR" && sudo_run env PRESET_REGISTRY="$PRESET_REGISTRY" sh deploy/desktop/build.sh $BUILD_DESKTOP_TARGETS); then
+    ok "桌面镜像构建完成（$BUILD_DESKTOP_TARGETS）"
   else
-    warn "桌面镜像构建失败，可稍后手动执行：PRESET_REGISTRY=$PRESET_REGISTRY sh deploy/desktop/build.sh"
+    warn "桌面镜像构建失败，可稍后手动执行：PRESET_REGISTRY=$PRESET_REGISTRY sh deploy/desktop/build.sh $BUILD_DESKTOP_TARGETS"
   fi
 else
-  info "未构建桌面镜像；需要桌面功能时可执行：PRESET_REGISTRY=$PRESET_REGISTRY sh deploy/desktop/build.sh"
+  info "未构建桌面镜像；需要时可执行："
+  info "  全部 4 个：PRESET_REGISTRY=$PRESET_REGISTRY sh deploy/desktop/build.sh"
+  info "  仅 CentOS 7 + Rocky 9：sudo bash deploy/pull-presets.sh centos --with-desktop"
 fi
 
 # ---------- 10. 开机自启动 ----------
@@ -524,10 +533,13 @@ URL="http://${PUBLIC_HOST}"
 printf '\n============================================================\n'
 printf '  部署完成！\n'
 printf '  平台地址：%s\n' "$URL"
+printf '  使用文档：%s/guide\n' "$URL"
+printf '  MCP 端点：%s/mcp\n' "$URL"
 printf '  本机地址：http://127.0.0.1:%s\n' "$API_PORT"
 printf '  管理员账号：%s\n' "$(read_env_value ADMIN_USER admin)"
 printf '  实例网络：留空自动探测（/24 网络下默认使用 .100–.199，shim 使用 .250）\n'
-printf '  预设镜像：已预拉取缓存（补拉/更新可执行 sudo bash deploy/pull-presets.sh）\n'
+printf '  预设镜像：已预拉取缓存（补拉全部：sudo bash deploy/pull-presets.sh）\n'
+printf '  CentOS/Rocky 一键拉取+桌面：sudo bash deploy/pull-presets.sh centos --with-desktop\n'
 printf '  开机自启动：crontab @reboot → deploy/autostart.sh\n'
 printf '  提示：当前用户加入 docker 组后需重新登录才能免 sudo 使用 docker 命令。\n'
 printf '  提示：请在路由器/DHCP 上预留实例 IP 池，避免与自动分配地址冲突。\n'

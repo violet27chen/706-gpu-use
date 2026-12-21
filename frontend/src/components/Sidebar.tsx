@@ -19,11 +19,35 @@ export const PAGE_PATHS: Record<PageId, string> = {
 
 export function pathToPage(pathname: string): PageId {
   const clean = pathname.replace(/\/+$/, '') || '/'
-  if (clean === '/' || clean === '/dashboard') return 'dashboard'
-  if (clean === '/openclaw' || clean === '/assistant') return 'openclaw'
-  if (clean === '/docs' || clean === '/guide') return 'guide'
-  const found = (Object.entries(PAGE_PATHS) as [PageId, string][]).find(([, p]) => p === clean)
+  if (clean === '/' || clean === '/dashboard' || clean.startsWith('/dashboard/')) return 'dashboard'
+  if (clean === '/openclaw' || clean.startsWith('/openclaw/') || clean === '/assistant' || clean.startsWith('/assistant/')) {
+    return 'openclaw'
+  }
+  if (clean === '/docs' || clean.startsWith('/docs/') || clean === '/guide' || clean.startsWith('/guide/')) {
+    return 'guide'
+  }
+  const found = (Object.entries(PAGE_PATHS) as [PageId, string][]).find(
+    ([, p]) => clean === p || clean.startsWith(`${p}/`),
+  )
   return found ? found[0] : 'dashboard'
+}
+
+export function isPathForPage(pathname: string, page: PageId): boolean {
+  const clean = pathname.replace(/\/+$/, '') || '/'
+  if (clean === '/') return false
+  if (page === 'openclaw') {
+    return (
+      clean === '/assistant' ||
+      clean.startsWith('/assistant/') ||
+      clean === '/openclaw' ||
+      clean.startsWith('/openclaw/')
+    )
+  }
+  if (page === 'guide') {
+    return clean === '/guide' || clean.startsWith('/guide/') || clean === '/docs' || clean.startsWith('/docs/')
+  }
+  const base = PAGE_PATHS[page]
+  return clean === base || clean.startsWith(`${base}/`)
 }
 
 interface SidebarProps {

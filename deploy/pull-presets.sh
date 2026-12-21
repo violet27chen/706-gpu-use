@@ -1,15 +1,37 @@
 #!/usr/bin/env bash
-# 预拉取 706 算力平台所有预设镜像（含全部 YOLO 主力训练镜像）到宿主机本地 Docker，
+# 预拉取 706 算力平台预设镜像（含 Ubuntu / CentOS 7 / Rocky Linux 9 与 YOLO 全系列）到宿主机本地 Docker，
 # 避免成员首次创建容器时等待拉取。
 # 用法：
-#   sudo bash deploy/pull-presets.sh          # 拉取全部预设镜像
-#   sudo bash deploy/pull-presets.sh yolo     # 仅拉取名称/地址包含 yolo 的预设镜像
+#   sudo bash deploy/pull-presets.sh                      # 拉取全部预设基础镜像
+#   sudo bash deploy/pull-presets.sh centos               # 一键拉取 CentOS 7 + Rocky Linux 9 基础镜像
+#   sudo bash deploy/pull-presets.sh centos --with-desktop # 一键拉取 CentOS 7 + Rocky Linux 9 并构建对应 GNOME 桌面镜像
+#   sudo bash deploy/pull-presets.sh ubuntu --with-desktop # 一键拉取 Ubuntu 22.04/24.04 并构建对应 GNOME 桌面镜像
+#   sudo bash deploy/pull-presets.sh yolo                 # 仅拉取名称/地址包含 yolo 的预设镜像
+#   sudo bash deploy/pull-presets.sh --with-desktop       # 拉取全部预设镜像并构建全部 4 个 GNOME 桌面镜像
 set -u
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 PROJECT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 ENV_FILE="${ENV_FILE:-$PROJECT_DIR/.env}"
-FILTER="${1:-}"
+FILTER=""
+WITH_DESKTOP=0
+
+for arg in "$@"; do
+  case "$arg" in
+    --with-desktop|--desktop)
+      WITH_DESKTOP=1
+      ;;
+    -h|--help)
+      sed -n '2,10p' "$0" | sed 's/^# \{0,1\}//'
+      exit 0
+      ;;
+    *)
+      if [ -z "$FILTER" ]; then
+        FILTER="$arg"
+      fi
+      ;;
+  esac
+done
 
 info() { printf '  %s\n' "$*"; }
 ok() { printf '  [OK] %s\n' "$*"; }
@@ -86,6 +108,7 @@ pull_one() {
 }
 
 # 从 backend/app/config.py 动态读取预设镜像列表，确保与平台配置完全一致
+# 支持常用分组别名：centos/rhel/rocky 同时匹配 CentOS 7 与 Rocky Linux 9
 PRESET_LINES="$(
   DATA_DIR="$PROJECT_DIR/data" PRESET_REGISTRY="$PRESET_REGISTRY" \
     python3 - "$PROJECT_DIR/backend/app/config.py" "$FILTER" <<'PY'
@@ -95,19 +118,26 @@ flt = (sys.argv[2] if len(sys.argv) > 2 else "").strip().lower()
 spec = importlib.util.spec_from_file_location("workshop706_cfg", cfg_path)
 mod = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(mod)
+aliases = {
+    "centos": ("centos", "rocky"),
+    "rocky": ("rocky", "centos"),
+    "rhel": ("centos", "rocky"),
+}
+keywords = aliases.get(flt, (flt,)) if flt else ()
 for item in mod.PRESET_IMAGES:
     label = item.get("label", "")
     ref = item.get("image", "")
     if not ref:
         continue
-    if flt and flt not in label.lower() and flt not in ref.lower():
+    hay = f"{label} {ref}".lower()
+    if keywords and not any(k in hay for k in keywords):
         continue
     print(f"{label}\t{ref}")
 PY
 )"
 
 if [ -z "$PRESET_LINES" ]; then
-  warn "未匹配到需要预拉取的预设镜像"
+  warn "未匹配到需要预拉取的预设镜像（过滤词：${FILTER:-全部}）"
   exit 0
 fi
 
@@ -118,7 +148,7 @@ SKIPPED=0
 FAILED=0
 FAILED_LIST=()
 
-info "镜像源：$PRESET_REGISTRY（共 $TOTAL 个预设镜像）"
+info "镜像源：$PRESET_REGISTRY（共 $TOTAL 个预设镜像${FILTER:+，筛选：$FILTER}）"
 
 while IFS=$'\t' read -r LABEL REF; do
   [ -n "$REF" ] || continue
@@ -141,11 +171,58 @@ done <<<"$PRESET_LINES"
 
 printf '\n'
 ok "预设镜像预拉取汇总：新拉取 $PULLED 个，已缓存跳过 $SKIPPED 个，失败 $FAILED 个（共 $TOTAL 个）"
+
+DESKTOP_FAILED=0
+if [ "$WITH_DESKTOP" = "1" ]; then
+  if [ ! -f "$PROJECT_DIR/deploy/desktop/build.sh" ]; then
+    warn "未找到 deploy/desktop/build.sh，跳过桌面镜像构建"
+  else
+    DESKTOP_TARGETS=()
+    case "$(printf '%s' "$FILTER" | tr '[:upper:]' '[:lower:]')" in
+      centos|rocky|rhel)
+        DESKTOP_TARGETS=(centos7 rocky9)
+        ;;
+      centos7)
+        DESKTOP_TARGETS=(centos7)
+        ;;
+      rocky9)
+        DESKTOP_TARGETS=(rocky9)
+        ;;
+      ubuntu)
+        DESKTOP_TARGETS=(22.04 24.04)
+        ;;
+      22.04)
+        DESKTOP_TARGETS=(22.04)
+        ;;
+      24.04)
+        DESKTOP_TARGETS=(24.04)
+        ;;
+      "")
+        DESKTOP_TARGETS=(24.04 22.04 centos7 rocky9)
+        ;;
+      *)
+        info "当前筛选词 '$FILTER' 无对应桌面镜像目标，跳过桌面构建"
+        ;;
+    esac
+    if [ "${#DESKTOP_TARGETS[@]}" -gt 0 ]; then
+      printf '\n'
+      info "开始构建对应 GNOME 桌面镜像：${DESKTOP_TARGETS[*]}"
+      if (cd "$PROJECT_DIR" && PRESET_REGISTRY="$PRESET_REGISTRY" sh deploy/desktop/build.sh "${DESKTOP_TARGETS[@]}"); then
+        ok "桌面镜像构建完成：${DESKTOP_TARGETS[*]}"
+      else
+        warn "部分桌面镜像构建失败，可稍后手动执行：PRESET_REGISTRY=$PRESET_REGISTRY sh deploy/desktop/build.sh ${DESKTOP_TARGETS[*]}"
+        DESKTOP_FAILED=1
+      fi
+    fi
+  fi
+fi
+
 if [ "$FAILED" -gt 0 ]; then
-  warn "以下镜像未能拉取，可稍后重新执行 sudo bash deploy/pull-presets.sh 重试："
+  warn "以下镜像未能拉取，可稍后重新执行 sudo bash deploy/pull-presets.sh ${FILTER:-} 重试："
   for item in "${FAILED_LIST[@]}"; do
     printf '    - %s\n' "$item"
   done
   exit 1
 fi
+[ "$DESKTOP_FAILED" -eq 0 ] || exit 1
 exit 0

@@ -234,8 +234,27 @@ http_headers = { Authorization = "Bearer ${token}" }`
   )
 }
 
+function modeFromPath(pathname: string): 'prompt' | 'mcp' {
+  return pathname.replace(/\/+$/, '') === '/assistant/mcp' ? 'mcp' : 'prompt'
+}
+
 export function ExternalAssistantPanel({ user }: { user: User }) {
-  const [mode, setMode] = useState<'prompt' | 'mcp'>('prompt')
+  const [mode, setMode] = useState<'prompt' | 'mcp'>(() => modeFromPath(window.location.pathname))
+
+  function switchMode(next: 'prompt' | 'mcp') {
+    setMode(next)
+    setCopied(false)
+    const target = next === 'mcp' ? '/assistant/mcp' : '/assistant/prompt'
+    if (window.location.pathname !== target) {
+      window.history.pushState({ mode: next }, '', target)
+    }
+  }
+
+  useEffect(() => {
+    const onPopState = () => setMode(modeFromPath(window.location.pathname))
+    window.addEventListener('popstate', onPopState)
+    return () => window.removeEventListener('popstate', onPopState)
+  }, [])
   const [mcpClient, setMcpClient] = useState<McpClientKind>('auto')
   const [expiresDays, setExpiresDays] = useState(30)
   const [includeSshGuide, setIncludeSshGuide] = useState(true)
@@ -327,10 +346,7 @@ export function ExternalAssistantPanel({ user }: { user: User }) {
           <div className="inline-flex rounded-lg border border-line bg-canvas p-1 text-[12px]">
             <button
               type="button"
-              onClick={() => {
-                setMode('prompt')
-                setCopied(false)
-              }}
+              onClick={() => switchMode('prompt')}
               className={`rounded-md px-3 py-1.5 transition ${
                 mode === 'prompt'
                   ? 'bg-panel font-medium text-fg shadow-sm'
@@ -341,10 +357,7 @@ export function ExternalAssistantPanel({ user }: { user: User }) {
             </button>
             <button
               type="button"
-              onClick={() => {
-                setMode('mcp')
-                setCopied(false)
-              }}
+              onClick={() => switchMode('mcp')}
               className={`rounded-md px-3 py-1.5 transition ${
                 mode === 'mcp'
                   ? 'bg-panel font-medium text-fg shadow-sm'

@@ -3,7 +3,7 @@ import { AlertTriangle, HelpCircle, Menu, Moon, Sun } from 'lucide-react'
 import { api, clearToken, getToken } from './api'
 import { getTheme, setTheme, type ThemeChoice } from './theme'
 import type { Instance, SystemAlert, User } from './types'
-import { PAGE_PATHS, pathToPage, Sidebar, type PageId } from './components/Sidebar'
+import { isPathForPage, PAGE_PATHS, pathToPage, Sidebar, type PageId } from './components/Sidebar'
 import { TerminalPanel } from './components/TerminalPanel'
 import { LoginPage } from './pages/LoginPage'
 import { DashboardPage } from './pages/DashboardPage'
@@ -29,10 +29,19 @@ const PAGE_TITLES: Record<PageId, string> = {
   guide: '使用文档',
 }
 
+function parseTerminalInstanceId(pathname: string): number | null {
+  const match = pathname.replace(/\/+$/, '').match(/^\/instances\/(\d+)\/terminal$/)
+  return match ? Number(match[1]) : null
+}
+
 export default function App() {
   const [user, setUser] = useState<User | null>(null)
   const [ready, setReady] = useState(false)
   const [page, setPage] = useState<PageId>(() => pathToPage(window.location.pathname))
+  const [redirectPath, setRedirectPath] = useState<string>(() => {
+    const clean = window.location.pathname.replace(/\/+$/, '') || '/'
+    return clean === '/' || clean === '/login' || clean === '/register' ? '' : clean
+  })
   const [terminalInstance, setTerminalInstance] = useState<Instance | null>(null)
   const [preselectedImage, setPreselectedImage] = useState<string | null>(null)
   const [navOpen, setNavOpen] = useState(false)
@@ -51,6 +60,21 @@ export default function App() {
     }
   }
 
+  function openTerminal(instance: Instance) {
+    setTerminalInstance(instance)
+    const targetPath = `/instances/${instance.id}/terminal`
+    if (window.location.pathname !== targetPath) {
+      window.history.pushState({ page: 'instances', terminalId: instance.id }, '', targetPath)
+    }
+  }
+
+  function closeTerminal() {
+    setTerminalInstance(null)
+    if (parseTerminalInstanceId(window.location.pathname) !== null) {
+      window.history.replaceState({ page: 'instances' }, '', '/instances')
+    }
+  }
+
   function toggleTheme() {
     const isDark =
       themeChoice === 'dark' ||
@@ -62,8 +86,11 @@ export default function App() {
 
   useEffect(() => {
     const onPopState = () => {
-      setPage(pathToPage(window.location.pathname))
-      setTerminalInstance(null)
+      const nextPath = window.location.pathname
+      setPage(pathToPage(nextPath))
+      if (parseTerminalInstanceId(nextPath) === null) {
+        setTerminalInstance(null)
+      }
       setNavOpen(false)
     }
     window.addEventListener('popstate', onPopState)
@@ -104,11 +131,22 @@ export default function App() {
     if (resolved !== page) {
       setPage(resolved)
     }
-    if (window.location.pathname !== targetPath) {
+    if (!isPathForPage(window.location.pathname, resolved)) {
       window.history.replaceState({ page: resolved }, '', targetPath)
     }
+    const termId = parseTerminalInstanceId(window.location.pathname)
+    if (resolved === 'instances' && termId !== null && terminalInstance?.id !== termId) {
+      api
+        .instances(true)
+        .then((rows) => {
+          const found = rows.find((item) => item.id === termId && item.status === 'running' && item.can_manage)
+          if (found) setTerminalInstance(found)
+          else window.history.replaceState({ page: 'instances' }, '', '/instances')
+        })
+        .catch(() => undefined)
+    }
     document.title = `${PAGE_TITLES[resolved]} · 706 工坊算力平台`
-  }, [ready, user, page])
+  }, [ready, user, page, terminalInstance?.id])
 
   useEffect(() => {
     if (!user) {
@@ -164,9 +202,12 @@ export default function App() {
       <>
         <LoginPage
           onLogin={(loggedIn) => {
+            const target = redirectPath || PAGE_PATHS[page] || '/dashboard'
+            const nextPage = pathToPage(target)
+            setPage(nextPage)
+            setRedirectPath('')
+            window.history.replaceState({ page: nextPage }, '', target)
             setUser(loggedIn)
-            const target = PAGE_PATHS[page] || '/dashboard'
-            window.history.replaceState({ page }, '', target)
           }}
         />
         <GlobalLoading />
@@ -274,7 +315,7 @@ export default function App() {
           {visiblePage === 'instances' && (
             <InstancesPage
               user={user}
-              onOpenTerminal={setTerminalInstance}
+              onOpenTerminal={openTerminal}
               initialImage={preselectedImage}
               onConsumeInitialImage={() => setPreselectedImage(null)}
               onNavigateImages={() => navigateTo('images')}
@@ -295,7 +336,7 @@ export default function App() {
       {terminalInstance && (
         <TerminalPanel
           instance={terminalInstance}
-          onClose={() => setTerminalInstance(null)}
+          onClose={closeTerminal}
         />
       )}
       <GlobalLoading />

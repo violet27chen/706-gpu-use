@@ -82,10 +82,30 @@ function statusBadge(status: OpenClawInstance['status']) {
   )
 }
 
+function assistantTabFromPath(pathname: string): 'external' | 'builtin' {
+  const clean = pathname.replace(/\/+$/, '')
+  if (clean === '/assistant/openclaw' || clean === '/openclaw') return 'builtin'
+  return 'external'
+}
+
 export function OpenClawPage({ user }: { user: User }) {
   const isAdmin = user.role === 'admin'
   const avatarFileRef = useRef<HTMLInputElement | null>(null)
-  const [tab, setTab] = useState<'external' | 'builtin'>('external')
+  const [tab, setTab] = useState<'external' | 'builtin'>(() => assistantTabFromPath(window.location.pathname))
+
+  function switchTab(next: 'external' | 'builtin') {
+    setTab(next)
+    const target = next === 'builtin' ? '/assistant/openclaw' : '/assistant/prompt'
+    if (window.location.pathname !== target) {
+      window.history.pushState({ tab: next }, '', target)
+    }
+  }
+
+  useEffect(() => {
+    const onPopState = () => setTab(assistantTabFromPath(window.location.pathname))
+    window.addEventListener('popstate', onPopState)
+    return () => window.removeEventListener('popstate', onPopState)
+  }, [])
   const [instance, setInstance] = useState<OpenClawInstance | null>(null)
   const [defaults, setDefaults] = useState<OpenClawDefaults | null>(null)
   const [loading, setLoading] = useState(true)
@@ -492,7 +512,7 @@ export function OpenClawPage({ user }: { user: User }) {
           <div className="inline-flex h-8 items-center rounded-lg border border-line bg-canvas p-0.5 text-[12px]">
             <button
               type="button"
-              onClick={() => setTab('external')}
+              onClick={() => switchTab('external')}
               className={`inline-flex h-7 items-center gap-1.5 rounded-md px-3 transition ${
                 tab === 'external'
                   ? 'bg-panel font-medium text-fg shadow-sm'
@@ -504,7 +524,7 @@ export function OpenClawPage({ user }: { user: User }) {
             </button>
             <button
               type="button"
-              onClick={() => setTab('builtin')}
+              onClick={() => switchTab('builtin')}
               className={`inline-flex h-7 items-center gap-1.5 rounded-md px-3 transition ${
                 tab === 'builtin'
                   ? 'bg-panel font-medium text-fg shadow-sm'
