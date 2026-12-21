@@ -220,10 +220,10 @@ function VgpuModelPicker({
   function canFit(nextCounts: Record<string, number>): boolean {
     const total = Object.values(nextCounts).reduce((a, b) => a + b, 0)
     if (total === 0) return true
-    if (maxCardsPerInstance > 0 && total > maxCardsPerInstance) return false
+    if (total > maxCardsPerInstance) return false
     for (const p of profiles) {
       const c = nextCounts[p.id] ?? 0
-      if (c > (p.max_count_for_instance || maxCardsPerInstance)) return false
+      if (c > (p.max_count_for_instance || 0)) return false
     }
     return true
   }
@@ -248,7 +248,9 @@ function VgpuModelPicker({
     <div className="space-y-2.5">
       <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-muted">
         <span>
-          单实例最多可选 <span className="mono text-fg">{maxCardsPerInstance}</span> 张 · 全规格无限制共享
+          {maxCardsPerInstance > 0
+            ? `当前单实例最多可选 ${maxCardsPerInstance} 张 · 显存独立保障（仅运行中实例占用）`
+            : '当前所有显卡均被运行中实例占用，停止闲置实例后可立即释放'}
         </span>
         {selectedTotalCount > 0 && (
           <button
@@ -265,7 +267,8 @@ function VgpuModelPicker({
         {profiles.map((p) => {
           const count = counts[p.id] ?? 0
           const canAdd = canFit({ ...counts, [p.id]: count + 1 })
-          const maxForInstance = p.max_count_for_instance || maxCardsPerInstance
+          const maxForInstance = p.max_count_for_instance ?? 0
+          const totalAvail = p.total_slices_available ?? 0
           return (
             <div
               key={p.id}
@@ -279,7 +282,9 @@ function VgpuModelPicker({
                   <span className="mono text-[11px] text-accent">{p.memory_gb}GB</span>
                 </div>
                 <div className="mt-0.5 text-[10px] text-faint">
-                  单实例最多 {maxForInstance} 张 · 无限制
+                  {totalAvail > 0
+                    ? `单实例最多 ${maxForInstance} 张 · 当前可开 ${totalAvail} 张`
+                    : '当前暂无余量'}
                 </div>
               </div>
               <div className="flex shrink-0 items-center gap-1.5">
@@ -313,8 +318,8 @@ function VgpuModelPicker({
           ? `已选：${profiles
               .filter((p) => (counts[p.id] ?? 0) > 0)
               .map((p) => `${counts[p.id]}× ${p.short_name} (${p.memory_gb}GB)`)
-              .join(' + ')}（系统自动调度分配）`
-          : '未选择 GPU（纯 CPU 实例）；可按型号与张数自由选择'}
+              .join(' + ')}（系统自动调度分配，显存独立保障）`
+          : '未选择 GPU（纯 CPU 实例）；按实际需要选择型号与张数，停机后自动释放显存'}
       </div>
     </div>
   )
@@ -812,12 +817,12 @@ export function EditInstanceModal({
         if (desktopMatch) setImage(desktopMatch.image)
       })
       .catch(() => undefined)
-    api.gpus(true).then((d) => active && setGpus(d)).catch(() => undefined)
+    api.gpus(true, instance.id).then((d) => active && setGpus(d)).catch(() => undefined)
     api.hostDevices(true).then((res) => active && setHostDevices(res.devices ?? [])).catch(() => undefined)
     return () => {
       active = false
     }
-  }, [instance.image])
+  }, [instance.id, instance.image])
 
   useEffect(() => {
     // 旧版未记录 gpu_allocations 的实例，默认按当前物理卡数回显为整卡规格

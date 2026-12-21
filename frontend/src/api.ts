@@ -213,7 +213,12 @@ export const api = {
   changePassword: (old_password: string, new_password: string) =>
     request<{ ok: boolean }>('/api/auth/change-password', json('POST', { old_password, new_password })),
 
-  gpus: (silent = false) => request<GpuResponse>('/api/gpus', {}, { silent }),
+  gpus: (silent = false, excludeInstanceId?: number) =>
+    request<GpuResponse>(
+      excludeInstanceId ? `/api/gpus?exclude_instance_id=${excludeInstanceId}` : '/api/gpus',
+      {},
+      { silent },
+    ),
   gpuHistory: (silent = true) =>
     request<{ history: GpuHistorySample[] }>('/api/gpus/history', {}, { silent }),
   hostDevices: (silent = true) =>

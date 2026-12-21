@@ -325,6 +325,7 @@ def _dispatch_tool(name: str, args: Dict[str, Any], db: Session, current_user: U
                 "model_name": p.get("model_name"),
                 "memory_gb": p.get("memory_gb"),
                 "max_per_instance": p.get("max_count_for_instance"),
+                "available_total": p.get("total_slices_available"),
             }
             for p in (raw.get("vgpu_profiles") or [])
             if isinstance(p, dict)

@@ -1,9 +1,9 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Query
 from sqlalchemy.orm import Session
 
 from .. import docker_client, monitor, system_metrics, vgpu
@@ -16,12 +16,16 @@ router = APIRouter(prefix="/api/gpus", tags=["gpus"])
 
 
 @router.get("")
-def list_gpus(db: Session = Depends(get_db), current_user: User = Depends(get_current_user)) -> Dict[str, Any]:
+def list_gpus(
+    exclude_instance_id: Optional[int] = Query(default=None),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+) -> Dict[str, Any]:
     gpus = collect_gpus()
-    profiles = vgpu.available_profiles(db, gpus)
+    profiles = vgpu.available_profiles(db, gpus, exclude_instance_id=exclude_instance_id)
     vgpu_enabled = bool(vgpu.host_vgpu_lib_path())
 
-    # 普通成员仅返回可申请的虚拟 GPU 规格与库存，不暴露宿主机物理卡、进程和主机硬件指标
+    # 普通成员仅返回可申请的 GPU 规格与当前可开张数，不暴露宿主机物理卡、进程和主机硬件指标
     if current_user.role != "admin":
         return {
             "available": bool(gpus),
