@@ -503,12 +503,6 @@ export function ImagesPage({
               {img.error}
             </div>
           )}
-          {img.unavailable_reason && (
-            <p className="mt-3 rounded-lg border border-warn/25 bg-warn/10 px-3 py-2 text-xs text-warn">{img.unavailable_reason}</p>
-          )}
-          {img.software_emulation && !img.unavailable_reason && (
-            <p className="mt-3 text-xs text-muted">软件模拟 · 首次安装较慢</p>
-          )}
 
           <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-[10px] text-faint">
             <span className="truncate">
@@ -529,7 +523,7 @@ export function ImagesPage({
         <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-line pt-3">
           <button
             type="button"
-            disabled={working || img.status === 'error' || Boolean(img.unavailable_reason)}
+            disabled={working || img.status === 'error'}
             onClick={() => onLaunchImage(img.image_ref)}
             className="inline-flex min-h-8 items-center gap-1.5 rounded-lg border border-accent/35 px-3 text-xs font-medium text-accent hover:bg-accent hover:text-accent-ink disabled:cursor-not-allowed disabled:opacity-45"
           >

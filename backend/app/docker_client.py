@@ -14,7 +14,7 @@ from typing import Callable, Dict, Iterable, List, Optional, Set, Tuple
 import docker
 from docker.errors import APIError, DockerException, ImageNotFound, NotFound
 from docker.models.containers import Container
-from docker.types import DeviceRequest, Ulimit
+from docker.types import DeviceRequest, Mount, Ulimit
 from sqlalchemy.orm import Session
 
 from . import config, vgpu
@@ -29,6 +29,7 @@ LABEL_DESKTOP_PORT = "workshop706.desktop_port"
 LABEL_DESKTOP_ENABLED = "workshop706.desktop_enabled"
 LABEL_IP = "workshop706.ip"
 LABEL_RUNTIME = "workshop706.runtime"
+LABEL_REPLACES = "workshop706.replaces"
 
 _client: Optional[docker.DockerClient] = None
 _image_locks: Dict[str, threading.Lock] = {}
@@ -435,6 +436,7 @@ DESKTOP_EOF
 }
 
 configure_desktop() {
+  [ ! -f /etc/706-desktop ] || return 0
   # 容器内没有 systemd-logind / UPower：Power 与 UsbProtection 组件会退出或崩溃，
   # 导致 gnome-session 弹出 “Oh no! Something has gone wrong.”，这里把它们从会话与自启里去掉
   mkdir -p /root/.config/autostart
@@ -472,8 +474,8 @@ configure_desktop() {
   if command -v glib-compile-schemas >/dev/null 2>&1; then
     glib-compile-schemas /usr/share/glib-2.0/schemas >>"$LOG" 2>&1 || true
   fi
-  if command -v xdg-user-dirs-update >/dev/null 2>&1; then
-    xdg-user-dirs-update --force >/dev/null 2>&1 || true
+  if [ ! -e /root/.config/user-dirs.dirs ] && command -v xdg-user-dirs-update >/dev/null 2>&1; then
+    xdg-user-dirs-update >/dev/null 2>&1 || true
   fi
   echo gnome > /etc/706-desktop
 }
@@ -511,14 +513,15 @@ extra-index-url = https://mirrors.aliyun.com/pypi/simple/
 timeout = 60
 EOF
 }
-configure_pip
+[ -e /etc/pip.conf ] || configure_pip
 
 SSH_OK=0
 if [ -x /usr/sbin/sshd ]; then
   SSH_USER="${SSH_USER:-root}"
   # 凭据只在容器首次初始化时写入；之后修改密码由平台在容器内直接 chpasswd，
   # 容器重启不会再用旧的环境变量覆盖新密码
-  if [ ! -f /etc/706-credentials ]; then
+  if [ ! -f /etc/706-credentials ] ||
+     { [ -n "$LOGIN_INSTANCE_ID" ] && [ "$(cat /etc/706-credentials)" != "$LOGIN_INSTANCE_ID" ]; }; then
     if [ "$SSH_USER" = "root" ]; then
       printf 'root:%s\n' "$SSH_PASSWORD" | chpasswd 2>>"$LOG" || log "chpasswd root failed"
     else
@@ -537,7 +540,7 @@ if [ -x /usr/sbin/sshd ]; then
       done
       chown "$SSH_USER":"$SSH_USER" /data 2>/dev/null || true
     fi
-    touch /etc/706-credentials 2>/dev/null || true
+    printf '%s\n' "$LOGIN_INSTANCE_ID" > /etc/706-credentials 2>/dev/null || true
   fi
   # 必须确认预加载成功，避免按虚拟规格申请的实例直接使用整张物理卡。
   if [ -n "$VGPU_SPECS" ]; then
@@ -564,6 +567,15 @@ if [ -x /usr/sbin/sshd ]; then
       [ "$NO_KEEPALIVE" = "1" ] && exit 1
       exec tail -f /dev/null
     fi
+  elif [ -f /etc/706-vgpu.conf ]; then
+    rm -f /etc/706-vgpu.conf /etc/profile.d/706-vgpu.sh
+    if [ -f /etc/ld.so.preload ]; then
+      sed -i '\|^/usr/local/lib/lib706vgpu\.so$|d' /etc/ld.so.preload
+    fi
+    [ ! -f /etc/environment ] || sed -i '/^VGPU_SPECS=/d' /etc/environment
+    for rc in /etc/bash.bashrc /etc/bashrc /root/.bashrc; do
+      [ ! -f "$rc" ] || sed -i '/^export VGPU_SPECS=/d' "$rc"
+    done
   fi
   mkdir -p /run/sshd /var/run/sshd /etc/ssh/sshd_config.d
   # Include /etc/ssh/sshd_config.d/*.conf 在 Ubuntu 配置顶部生效，00- 前缀优先于 cloud-init 等覆盖项
@@ -1148,6 +1160,8 @@ def create_container(
     devices: Optional[List[str]] = None,
     mounts: Optional[List[Dict[str, Any]]] = None,
     gpu_allocations: Optional[List[Dict[str, Any]]] = None,
+    replaces: str = "",
+    preserved_mounts: Optional[List[Dict]] = None,
 ) -> Container:
     if not ip_address:
         raise RuntimeError("实例缺少内网 IP，无法创建容器")
@@ -1171,15 +1185,26 @@ def create_container(
         LABEL_RUNTIME: "windows" if windows else "linux",
         "workshop706.image": image,
     }
+    if replaces:
+        labels[LABEL_REPLACES] = replaces
     environment = {
         **_build_accel_env(),
         "SSH_USER": ssh_user or "root",
         "SSH_PASSWORD": ssh_password,
+        "LOGIN_INSTANCE_ID": str(instance_id),
         "DESKTOP_ENABLED": "1" if desktop_enabled else "0",
         "DESKTOP_PORT": str(config.INSTANCE_DESKTOP_PORT),
+        "VGPU_SPECS": "",
+        "NVIDIA_VISIBLE_DEVICES": "void",
     }
     device_requests = None
     volumes = {host_dir: {"bind": "/storage", "mode": "rw"}} if windows else _build_common_volumes(host_dir, mounts)
+    bind_targets = {volume["bind"] for volume in volumes.values()}
+    docker_mounts = [
+        Mount(target=mount["Destination"], source=mount["Name"], type="volume", read_only=not mount["RW"])
+        for mount in preserved_mounts or []
+        if mount.get("Type") == "volume" and mount.get("Name") and mount["Destination"] not in bind_targets
+    ]
     if gpu_ids:
         environment["NVIDIA_VISIBLE_DEVICES"] = ",".join(str(g) for g in gpu_ids)
         # 开放全部驱动能力（compute/utility/video/graphics/display），支持硬解与 MuJoCo/EGL/RViz
@@ -1208,7 +1233,7 @@ def create_container(
 
     kwargs: Dict[str, object] = {
         "image": image,
-        "name": container_name(owner, f"{name}-{instance_id}"),
+        "name": container_name(owner, f"{name}-{instance_id}" + (f"-r{replaces[:12]}" if replaces else "")),
         "entrypoint": ["/bin/sh", "-c", INIT_SCRIPT],
         "environment": environment,
         "network": config.INSTANCE_NETWORK,
@@ -1225,6 +1250,8 @@ def create_container(
     }
     if device_requests:
         kwargs["device_requests"] = device_requests
+    if docker_mounts:
+        kwargs["mounts"] = docker_mounts
     if cpu_limit and cpu_limit > 0:
         kwargs["nano_cpus"] = int(cpu_limit) * 1_000_000_000
     if memory_limit_gb and memory_limit_gb > 0:
@@ -1489,9 +1516,16 @@ def find_container(instance: Instance) -> Optional[Container]:
         candidates = [
             c
             for c in managed_containers()
-            if c.labels.get(LABEL_INSTANCE_ID) == str(instance.id)
+            if c.labels.get(LABEL_INSTANCE_ID) == str(instance.id) and not c.labels.get(LABEL_REPLACES)
         ]
         return candidates[0] if candidates else None
+
+
+def remove_pending_replacements(instance_id: int, source_id: str) -> None:
+    for container in get_client().containers.list(
+        all=True, filters={"label": [f"{LABEL_INSTANCE_ID}={instance_id}", f"{LABEL_REPLACES}={source_id}"]},
+    ):
+        container.remove(force=True)
 
 
 def start_container(instance: Instance) -> None:
@@ -1527,19 +1561,21 @@ def sync_from_docker(db: Session) -> Dict[str, int]:
     """启动时用 Docker Labels 对账：修正数据库中的实例状态与容器 ID。"""
     stats = {"updated": 0, "missing": 0, "orphan": 0}
     containers = managed_containers()
-    by_id: Dict[str, Container] = {}
+    by_id: Dict[str, List[Container]] = {}
     for container in containers:
         iid = container.labels.get(LABEL_INSTANCE_ID)
         if iid:
-            by_id[iid] = container
+            by_id.setdefault(iid, []).append(container)
 
     for instance in db.query(Instance).all():
-        container = by_id.pop(str(instance.id), None)
+        candidates = by_id.pop(str(instance.id), [])
+        container = next((candidate for candidate in candidates if candidate.id == instance.container_id), None)
+        if container is None:
+            container = next((candidate for candidate in candidates if not candidate.labels.get(LABEL_REPLACES)), None)
         if container is None:
             if instance.status in ("running", "initializing"):
                 instance.status = "stopped"
                 instance.error = ""
-                instance.container_id = ""
                 stats["missing"] += 1
             continue
         instance.container_id = container.id
@@ -1568,7 +1604,7 @@ def sync_from_docker(db: Session) -> Dict[str, int]:
                 instance.progress = 100
                 instance.progress_stage = "就绪"
             else:
-                # 旧版脚本创建的容器没有状态文件且服务未监听：保持记录，交给启动自愈流程重建
+                # 旧版容器启动服务失败时，保留记录交给启动自愈。
                 instance.status = "initializing"
                 instance.error = ""
         stats["updated"] += 1

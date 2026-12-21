@@ -111,6 +111,8 @@ def init_db() -> None:
             connection.execute(text("ALTER TABLE instances ADD COLUMN retain_until DATETIME"))
         if "needs_recreate" not in columns:
             connection.execute(text("ALTER TABLE instances ADD COLUMN needs_recreate BOOLEAN DEFAULT 0"))
+        if "recreate_from_image" not in columns:
+            connection.execute(text("ALTER TABLE instances ADD COLUMN recreate_from_image VARCHAR(255) DEFAULT ''"))
         if "gpu_allocations" not in columns:
             connection.execute(text("ALTER TABLE instances ADD COLUMN gpu_allocations JSON DEFAULT '[]'"))
 
@@ -133,10 +135,9 @@ def seed_preset_images(db: Session) -> int:
     from .models import ImageResource
 
     # 清理早期失效的 quay.m.daocloud.io/centos/centos:stream9（DaoCloud quay 代理返回 403）
-    db.query(ImageResource).filter(
-        ImageResource.source == "preset",
-        ImageResource.image_ref == "quay.m.daocloud.io/centos/centos:stream9",
-    ).delete(synchronize_session=False)
+    for preset in db.query(ImageResource).filter_by(source="preset"):
+        if preset.image_ref == "quay.m.daocloud.io/centos/centos:stream9" or config.is_windows_image(preset.image_ref):
+            db.delete(preset)
 
     added = 0
     for item in config.PRESET_IMAGES:
@@ -165,10 +166,7 @@ def seed_preset_images(db: Session) -> int:
                 existing.desktop_image = item["desktop_image"]
             if not existing.description and item.get("description"):
                 existing.description = item["description"]
-    if added:
-        db.commit()
-    else:
-        db.commit()
+    db.commit()
     return added
 
 

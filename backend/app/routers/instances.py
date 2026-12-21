@@ -16,7 +16,7 @@ from .. import config, docker_client, network_shim, schemas, training_metrics, v
 from ..auth import get_current_user
 from ..database import SessionLocal, get_db
 from ..gpu import collect_gpus
-from ..models import Instance, InstanceCollaborator, User
+from ..models import ImageResource, Instance, InstanceCollaborator, User
 from ..serializers import instance_out
 from ..utils import log_action
 from .storage import safe_user_path
@@ -36,6 +36,14 @@ _FORBIDDEN_MOUNT_TARGETS = {
     "/", "/bin", "/boot", "/dev", "/etc", "/lib", "/lib64",
     "/proc", "/run", "/sbin", "/sys", "/usr", "/var", "/datasets", "/cache",
 }
+
+
+def _check_image_access(db: Session, image_ref: str, current_user: User) -> None:
+    resource = db.query(ImageResource).filter_by(image_ref=image_ref).first()
+    if resource is None and "/workshop706-recreate/" in f"/{image_ref}":
+        raise HTTPException(status_code=404, detail="镜像不存在")
+    if resource and resource.visibility == "private" and resource.owner_id != current_user.id and current_user.role != "admin":
+        raise HTTPException(status_code=403, detail="无权使用该镜像")
 
 
 def _normalize_mounts(username: str, raw_mounts: List[Any]) -> List[Dict[str, Any]]:
@@ -285,6 +293,9 @@ def _provision_instance(instance_id: int) -> None:
         owner_row = db.get(User, owner_id)
         owner_name = owner_row.username if owner_row else ""
         report = _progress_reporter(db, instance_id)
+        old_container = None
+        container = None
+        promoted = False
         try:
             report(0, "准备创建")
 
@@ -293,22 +304,24 @@ def _provision_instance(instance_id: int) -> None:
 
             temp_tag = ""
             launch_image = instance.image if instance.desktop_enabled else docker_client.headless_image_for(instance.image)
+            previous_image = instance.recreate_from_image or instance.image
+            new_base_image = config.base_image_for(previous_image) != config.base_image_for(instance.image)
             if instance.needs_recreate:
                 old_container = docker_client.find_container(instance)
                 if old_container is not None:
+                    docker_client.remove_pending_replacements(instance.id, old_container.id)
                     report(15, "保存原容器环境")
+                    if old_container.status in ("running", "restarting"):
+                        old_container.stop(timeout=120 if config.is_windows_image(previous_image) else 15)
                     temp_repo = f"workshop706-recreate/inst-{instance.id}"
-                    temp_tag = f"{temp_repo}:latest"
-                    try:
-                        docker_client.commit_container(old_container, temp_repo, "latest", "switch-gpu")
+                    snapshot_version = old_container.id[:12]
+                    temp_tag = f"{temp_repo}:{snapshot_version}"
+                    snapshot_size = docker_client.commit_container(old_container, temp_repo, snapshot_version, "before-recreate")
+                    if not new_base_image and not config.is_windows_image(instance.image):
                         launch_image = temp_tag
-                    except Exception:
-                        temp_tag = ""
-                    try:
-                        old_container.remove(force=True)
-                    except Exception:
-                        pass
-            if not temp_tag:
+                elif instance.container_id:
+                    raise RuntimeError("原容器不可用，已暂停重建")
+            if launch_image != temp_tag:
                 docker_client.ensure_image(launch_image, progress=image_progress)
             report(35, "镜像就绪")
             report(38, "创建容器")
@@ -333,6 +346,8 @@ def _provision_instance(instance_id: int) -> None:
                 devices=list(instance.devices or []),
                 mounts=_resolve_mounts_for_docker(owner_name, list(instance.mounts or [])),
                 gpu_allocations=list(instance.gpu_allocations or []),
+                replaces=old_container.id if old_container is not None else "",
+                preserved_mounts=old_container.attrs.get("Mounts") if old_container is not None and not new_base_image else None,
             )
             report(42, "启动容器")
             container.start()
@@ -351,6 +366,9 @@ def _provision_instance(instance_id: int) -> None:
                 raise RuntimeError(reason)
             if instance.desktop_enabled and not config.is_windows_image(instance.image):
                 docker_client.ensure_desktop_ui(container)
+            if old_container is not None and not config.is_windows_image(instance.image):
+                if not docker_client.apply_container_login(container, instance.ssh_user, instance.ssh_password):
+                    raise RuntimeError("新容器的 SSH 登录信息未生效")
             db.expire_all()
             current = db.get(Instance, instance_id)
             if current is None:
@@ -366,14 +384,30 @@ def _provision_instance(instance_id: int) -> None:
             current.exit_reason = ""
             current.idle_since = None
             current.needs_recreate = False
+            current.recreate_from_image = ""
             current.progress = 100
             current.progress_stage = "就绪"
+            if temp_tag and new_base_image and owner_row is not None:
+                if db.query(ImageResource).filter_by(image_ref=temp_tag).first() is None:
+                    db.add(ImageResource(
+                        name=f"{current.name[:48]} · 旧环境快照",
+                        image_ref=temp_tag,
+                        icon_key=config.infer_image_icon(previous_image),
+                        description="更换基础镜像前保存的容器环境。",
+                        visibility="private",
+                        owner_id=owner_id,
+                        source="committed",
+                        source_instance_name=current.name,
+                        status="ready",
+                        size_bytes=snapshot_size,
+                    ))
             db.commit()
-            if temp_tag:
+            promoted = True
+            if old_container is not None:
                 try:
-                    docker_client.remove_local_image(temp_tag, force=False)
-                except Exception:
-                    pass
+                    old_container.remove()
+                except Exception as exc:
+                    log.warning("保留实例 #%s 的旧容器：%s", instance.id, exc)
             owner = db.get(User, owner_id)
             if owner is not None:
                 log_action(
@@ -384,15 +418,18 @@ def _provision_instance(instance_id: int) -> None:
                     f"GPU {','.join(str(g) for g in (current.gpu_ids or []))} · {current.image}",
                 )
         except Exception as exc:
+            if promoted:
+                log.warning("实例 #%s 已就绪，记录操作日志失败：%s", instance_id, exc)
+                return
             tail = ""
             try:
-                failed = docker_client.find_container(instance)
-                if failed is not None:
-                    tail = docker_client.init_log_tail(failed)
+                if container is not None:
+                    tail = docker_client.init_log_tail(container)
             except Exception:
                 pass
             try:
-                docker_client.remove_container(instance)
+                if container is not None:
+                    container.remove(force=True)
             except Exception:
                 pass
             db.rollback()
@@ -408,7 +445,9 @@ def _provision_instance(instance_id: int) -> None:
                     reason = f"{reason} · 日志：{tail}"
                 current.status = "error"
                 current.error = reason[:800]
-                current.container_id = ""
+                if old_container is not None:
+                    current.container_id = old_container.id
+                    current.error = ("原容器已保留 · " + current.error)[:800]
                 current.progress_stage = "失败"
                 db.commit()
                 owner = db.get(User, owner_id)
@@ -489,7 +528,7 @@ def _resume_instance(instance_id: int, action: str) -> None:
 
 
 def resume_unhealthy() -> None:
-    """启动自愈：重建不可连接的旧容器，并把旧版桌面（fluxbox/xterm）实例升级为 Ubuntu GNOME。"""
+    """启动自愈：保留原有环境并重新初始化不可连接的容器。"""
     db = SessionLocal()
     try:
         rows = (
@@ -529,16 +568,11 @@ def resume_unhealthy() -> None:
                     continue
             with _provisioning_lock:
                 _provisioning.add(instance.id)
-            try:
-                docker_client.remove_container(instance)
-            except Exception as exc:
-                with _provisioning_lock:
-                    _provisioning.discard(instance.id)
-                log.warning("自愈：移除旧容器失败 #%s：%s", instance.id, exc)
-                continue
+            if not instance.needs_recreate:
+                instance.recreate_from_image = instance.image
+            instance.needs_recreate = True
             instance.status = "initializing"
             instance.error = ""
-            instance.container_id = ""
             instance.progress = 0
             instance.progress_stage = "重建容器"
             db.commit()
@@ -602,7 +636,7 @@ def _reset_foreign_ips(db: Session) -> None:
 
 
 def migrate_legacy_instances() -> None:
-    """一次性迁移：旧版 bridge + 端口映射实例改为 ipvlan 独立 IP（重建容器，/data 数据保留）。"""
+    """将旧版实例迁移到独立 IP 网络并保留容器环境。"""
     db = SessionLocal()
     try:
         rows = (
@@ -614,27 +648,22 @@ def migrate_legacy_instances() -> None:
             with _provisioning_lock:
                 if instance.id in _provisioning:
                     continue
-            container = docker_client.find_container(instance)
-            # 旧版容器若还在运行，检查状态；无论是否在运行都重建到新网络
             ip = _allocate_ip(db, exclude_instance_id=instance.id)
             if not ip:
                 log.warning("迁移实例 #%s 失败：实例 IP 池已耗尽", instance.id)
                 continue
-            if container is not None:
-                try:
-                    container.remove(force=True)
-                except Exception as exc:  # noqa: BLE001
-                    log.warning("迁移实例 #%s：移除旧容器失败：%s", instance.id, exc)
-                    continue
+            if not instance.needs_recreate:
+                instance.recreate_from_image = instance.image
+            instance.needs_recreate = True
             instance.ip_address = ip
-            instance.ssh_port = config.INSTANCE_SSH_PORT
+            windows = config.is_windows_image(instance.image)
+            instance.ssh_port = 0 if windows else config.INSTANCE_SSH_PORT
             if instance.desktop_enabled:
-                instance.desktop_port = config.INSTANCE_DESKTOP_PORT
+                instance.desktop_port = config.WINDOWS_VM_WEB_PORT if windows else config.INSTANCE_DESKTOP_PORT
             instance.status = "initializing"
             instance.error = ""
             instance.progress = 0
             instance.progress_stage = "迁移到独立 IP 网络"
-            instance.container_id = ""
             db.commit()
             with _provisioning_lock:
                 _provisioning.add(instance.id)
@@ -745,23 +774,15 @@ def create_instance(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> Dict[str, Any]:
-    windows = config.is_windows_image(payload.image)
+    if config.is_windows_image(payload.image):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Windows 镜像已下架")
+    _check_image_access(db, payload.image, current_user)
     raw_gpu_requests = [
         {"profile_id": item.profile_id, "count": item.count}
         for item in (payload.gpu_requests or [])
         if item.count > 0
     ]
     gpu_ids = sorted(set(payload.gpu_ids or []))
-    if windows:
-        unavailable = config.windows_vm_unavailable_reason()
-        if unavailable:
-            raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=unavailable)
-        if gpu_ids or raw_gpu_requests or payload.mounts or payload.devices:
-            raise HTTPException(status_code=400, detail="Windows 虚拟桌面使用独立系统盘，暂不支持 GPU、额外挂载和设备透传")
-        if len(payload.ssh_user) > 20:
-            raise HTTPException(status_code=400, detail="Windows 用户名不能超过 20 个字符")
-        if len(payload.ssh_password) < 8:
-            raise HTTPException(status_code=400, detail="Windows 登录密码至少需要 8 位")
     if not raw_gpu_requests and len(payload.gpu_ids or []) != len(gpu_ids):
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="GPU 编号不能重复")
 
@@ -855,16 +876,16 @@ def create_instance(
             gpu_ids=gpu_ids,
             gpu_allocations=gpu_allocations,
             gpu_shared=resolved_gpu_shared,
-            cpu_limit=2 if windows else int(payload.cpu_limit or 0),
-            memory_limit_gb=4 if windows else int(payload.memory_limit_gb or 0),
-            shm_size_gb=0 if windows else int(payload.shm_size_gb or 0),
+            cpu_limit=int(payload.cpu_limit or 0),
+            memory_limit_gb=int(payload.memory_limit_gb or 0),
+            shm_size_gb=int(payload.shm_size_gb or 0),
             devices=clean_devices,
             mounts=clean_mounts,
-            ssh_port=0 if windows else config.INSTANCE_SSH_PORT,
+            ssh_port=config.INSTANCE_SSH_PORT,
             ip_address=ip_address,
             ssh_user=ssh_user,
-            desktop_enabled=windows or payload.desktop_enabled,
-            desktop_port=config.WINDOWS_VM_WEB_PORT if windows else config.INSTANCE_DESKTOP_PORT if payload.desktop_enabled else 0,
+            desktop_enabled=payload.desktop_enabled,
+            desktop_port=config.INSTANCE_DESKTOP_PORT if payload.desktop_enabled else 0,
             ssh_password=ssh_password,
             status="initializing",
             error="",
@@ -908,8 +929,10 @@ def update_instance(
     db: Session = Depends(get_db),
 ) -> Dict[str, Any]:
     instance, owner = _get_owned(instance_id, current_user, db)
-    if config.is_windows_image(instance.image) or (payload.image and config.is_windows_image(payload.image)):
-        raise HTTPException(status_code=400, detail="Windows 虚拟桌面使用独立系统盘，请在桌面中修改设置或新建实例")
+    if payload.image and config.is_windows_image(payload.image):
+        raise HTTPException(status_code=400, detail="Windows 镜像已下架")
+    if config.is_windows_image(instance.image):
+        raise HTTPException(status_code=400, detail="请在 Windows 桌面中修改设置")
     if instance.status == "initializing":
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="实例正在初始化")
     with _provisioning_lock:
@@ -918,7 +941,6 @@ def update_instance(
 
     changed: List[str] = []
     hardware_changed = False
-    image_or_desktop_changed = False
     was_running = instance.status == "running"
 
     orig_allocs = list(instance.gpu_allocations or []) if isinstance(instance.gpu_allocations, list) else []
@@ -1016,12 +1038,11 @@ def update_instance(
 
     if new_desktop != bool(instance.desktop_enabled):
         hardware_changed = True
-        image_or_desktop_changed = True
         changed.append("远程桌面")
 
     if new_image != instance.image:
+        _check_image_access(db, new_image, current_user)
         hardware_changed = True
-        image_or_desktop_changed = True
         changed.append("镜像")
 
     if payload.name is not None and payload.name != instance.name:
@@ -1085,28 +1106,15 @@ def update_instance(
     instance.shm_size_gb = new_shm
     instance.devices = new_devices
     instance.mounts = new_mounts
+    if hardware_changed and not instance.needs_recreate:
+        instance.recreate_from_image = instance.image
     instance.image = new_image
     instance.desktop_enabled = new_desktop
     instance.desktop_port = config.INSTANCE_DESKTOP_PORT if new_desktop else 0
 
     if hardware_changed:
         instance.needs_recreate = True
-        if image_or_desktop_changed:
-            # 切换镜像或桌面时移除旧容器，重建时直接使用新镜像（保留数据挂载）
-            old_container = docker_client.find_container(instance)
-            if old_container is not None:
-                try:
-                    old_container.remove(force=True)
-                except Exception:
-                    pass
-            instance.container_id = ""
-
         if was_running and payload.apply_restart:
-            if not image_or_desktop_changed:
-                try:
-                    docker_client.stop_container(instance)
-                except Exception:
-                    pass
             with _provisioning_lock:
                 if instance.id in _provisioning:
                     raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="实例正在处理中")
@@ -1219,7 +1227,7 @@ def start_instance(
     db: Session = Depends(get_db),
 ) -> Dict[str, Any]:
     instance, owner = _get_owned(instance_id, current_user, db)
-    if instance.status == "running":
+    if instance.status == "running" and not instance.needs_recreate:
         return instance_out(instance, owner, admin=(current_user.role == "admin"))
     if instance.status == "initializing":
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="实例正在初始化")
@@ -1243,7 +1251,10 @@ def start_instance(
     if instance.status == "expired" or (instance.expires_at is not None and instance.expires_at <= now):
         instance.expires_at = now + timedelta(days=config.INSTANCE_DEFAULT_DURATION_DAYS)
         instance.retain_until = None
-    if instance.needs_recreate or docker_client.find_container(instance) is None:
+    container = docker_client.find_container(instance)
+    if container is None and instance.container_id:
+        raise HTTPException(status_code=409, detail="原容器不可用，已暂停启动以保留实例数据")
+    if instance.needs_recreate or container is None:
         with _provisioning_lock:
             if instance.id in _provisioning:
                 raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="实例正在处理中")
@@ -1585,6 +1596,8 @@ def restart_instance(
     instance, owner = _get_owned(instance_id, current_user, db)
     if instance.status == "initializing":
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="实例正在初始化")
+    if instance.needs_recreate:
+        return start_instance(instance_id=instance_id, current_user=current_user, db=db)
     if docker_client.find_container(instance) is None:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="容器不存在")
     return _queue_resume(instance, "restart", current_user, owner, db)
@@ -1597,6 +1610,9 @@ def destroy_instance(
     db: Session = Depends(get_db),
 ) -> Dict[str, Any]:
     instance, owner = _get_owned(instance_id, current_user, db, allow_collaborator=False)
+    with _provisioning_lock:
+        if instance.id in _provisioning:
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="实例正在处理中")
     host_dir = (instance.host_dir or "").strip()
     name = instance.name
     ip_address = (instance.ip_address or "").strip()

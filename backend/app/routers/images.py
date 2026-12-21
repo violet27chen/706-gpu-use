@@ -190,7 +190,7 @@ def list_images(
     elif scope == "mine":
         query = query.filter(ImageResource.owner_id == current_user.id)
 
-    rows = query.all()
+    rows = [(img, owner) for img, owner in query.all() if not config.is_windows_image(img.image_ref)]
     local_map = docker_client.list_local_images_map()
 
     # 排序：预设镜像按 id 升序排在前面，用户/打包镜像按创建时间倒序排在后面
@@ -226,6 +226,8 @@ def create_image(
     image_ref = payload.image_ref.strip()
     if not image_ref:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="请填写镜像地址")
+    if config.is_windows_image(image_ref):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Windows 镜像已下架")
     if db.query(ImageResource).filter(ImageResource.image_ref == image_ref).first() is not None:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="该镜像地址已存在于镜像库中")
 
@@ -355,7 +357,7 @@ def pull_image(
     db: Session = Depends(get_db),
 ) -> Dict[str, Any]:
     img = db.get(ImageResource, image_id)
-    if img is None:
+    if img is None or config.is_windows_image(img.image_ref):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="镜像不存在")
     if img.visibility != "public" and not _can_manage(img, current_user):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="无权操作该镜像")

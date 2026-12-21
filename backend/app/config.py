@@ -203,7 +203,12 @@ WINDOWS_VM_WEB_PORT = 8006
 
 
 def is_windows_image(image: str) -> bool:
-    return bool(WINDOWS_VM_IMAGE) and image == WINDOWS_VM_IMAGE
+    ref = (image or "").strip().lower()
+    repo = ref.split("@", 1)[0].rsplit("/", 2)
+    return bool(ref) and (
+        ref == WINDOWS_VM_IMAGE.lower()
+        or (len(repo) >= 2 and repo[-2] == "dockurr" and repo[-1].split(":", 1)[0] == "windows")
+    )
 
 
 def windows_vm_has_kvm() -> bool:
@@ -245,6 +250,10 @@ def desktop_image_for(image: str) -> str:
     """勾选桌面时，把支持桌面的基础镜像替换为同版本预装 GNOME 桌面的镜像；其余镜像原样返回。"""
     image = (image or "").strip()
     return DESKTOP_IMAGE_MAP.get(image, image)
+
+
+def base_image_for(image: str) -> str:
+    return next((base for base, desktop in DESKTOP_IMAGE_MAP.items() if desktop == image), image)
 
 
 # 面向模型训练 / 推理的预设镜像：默认全部公开，带官方图标标识
@@ -572,12 +581,6 @@ _PRESETS = [
         "icon_key": "python",
         "description": "标准 Python 3.11 开发环境，适合数据处理、Web 服务与通用脚本",
     },
-    {
-        "image": WINDOWS_VM_IMAGE,
-        "label": "Windows 11 · 虚拟桌面",
-        "icon_key": "windows",
-        "description": "Windows 11 虚拟机。通过浏览器使用桌面，系统盘随实例保留。使用 CPU 运行。",
-    },
 ]
 PRESET_IMAGES = [
     {
@@ -613,7 +616,7 @@ VALID_ICON_KEYS = (
 def infer_image_icon(image_ref: str) -> str:
     """根据镜像名自动推断官方 Logo 标识。"""
     text = (image_ref or "").lower()
-    if is_windows_image(image_ref) or "/dockurr/windows:" in f"/{text}":
+    if is_windows_image(image_ref):
         return "windows"
     if "yolo" in text or "ultralytics" in text:
         return "yolo"

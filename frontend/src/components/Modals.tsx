@@ -109,7 +109,6 @@ function ImagePicker({
           </div>
           <div className="mono truncate text-[9px] text-faint">
             {item.local_exists ? '已缓存' : '首次拉取'}
-            {item.runtime === 'windows' ? ' · Windows 桌面' : ''}
             {item.desktop_image ? ' · 可选桌面' : ''}
             {item.owner ? ` · ${item.owner_display_name || item.owner}` : ''}
           </div>
@@ -367,7 +366,7 @@ export function CreateInstanceModal({
       .images('all', true)
       .then((items) => {
         if (!active) return
-        const readyItems = items.filter((item) => item.status === 'ready')
+        const readyItems = items.filter((item) => item.status === 'ready' && item.runtime !== 'windows')
         setImages(readyItems)
         if (initialImage) {
           const matched = readyItems.find((item) => item.image === initialImage)
@@ -406,7 +405,6 @@ export function CreateInstanceModal({
   }
 
   const selectedPreset = images.find((item) => item.image === image)
-  const windows = selectedPreset?.runtime === 'windows'
   const canUseDesktop = Boolean(selectedPreset?.desktop_image) || /ubuntu/i.test(image)
   const resolvedImage =
     desktopEnabled && canUseDesktop && selectedPreset?.desktop_image
@@ -417,10 +415,6 @@ export function CreateInstanceModal({
     if (!canUseDesktop) setDesktopEnabled(false)
   }, [canUseDesktop])
 
-  useEffect(() => {
-    if (windows) setSshUser((current) => current === 'root' ? 'workshop' : current)
-  }, [windows])
-
   async function submit(event: FormEvent) {
     event.preventDefault()
     setError('')
@@ -429,21 +423,17 @@ export function CreateInstanceModal({
       setError('请选择镜像')
       return
     }
-    if (selectedPreset?.unavailable_reason) {
-      setError(selectedPreset.unavailable_reason)
-      return
-    }
     if (!sshUser.trim()) {
-      setError(windows ? '请填写 Windows 用户名' : '请填写 SSH 用户名')
+      setError('请填写 SSH 用户名')
       return
     }
-    if (!sshPassword || (windows && sshPassword.length < 8)) {
-      setError(windows ? 'Windows 密码至少需要 8 位' : '请填写 SSH 密码')
+    if (!sshPassword) {
+      setError('请填写 SSH 密码')
       return
     }
     setBusy(true)
     try {
-      const gpuRequests = Object.entries(windows ? {} : vgpuCounts)
+      const gpuRequests = Object.entries(vgpuCounts)
         .filter(([, count]) => count > 0)
         .map(([profile_id, count]) => ({ profile_id, count }))
       const created = await api.createInstance({
@@ -453,14 +443,14 @@ export function CreateInstanceModal({
         gpu_ids: [],
         gpu_requests: gpuRequests,
         gpu_shared: gpuRequests.length > 0,
-        cpu_limit: windows ? 2 : cpuLimit,
-        memory_limit_gb: windows ? 4 : memoryLimitGb,
-        shm_size_gb: windows ? 0 : shmSizeGb,
-        devices: windows ? [] : selectedDevices,
-        mounts: windows ? [] : mounts.filter((m) => m.target.trim().startsWith('/')),
+        cpu_limit: cpuLimit,
+        memory_limit_gb: memoryLimitGb,
+        shm_size_gb: shmSizeGb,
+        devices: selectedDevices,
+        mounts: mounts.filter((m) => m.target.trim().startsWith('/')),
         ssh_user: sshUser.trim(),
         ssh_password: sshPassword,
-        desktop_enabled: windows || (desktopEnabled && canUseDesktop),
+        desktop_enabled: desktopEnabled && canUseDesktop,
         duration_days: durationDays,
       })
       onCreated(created)
@@ -494,17 +484,11 @@ export function CreateInstanceModal({
           <ImagePicker images={images} value={image} onChange={setImage} />
         </Field>
 
-        {windows ? (
-          <div className="rounded-lg border border-line bg-canvas px-3.5 py-3 text-sm leading-relaxed text-muted">
-            {selectedPreset.unavailable_reason || (
-              <><span className="font-medium text-fg">2 核 · 4 GB 内存 · 64 GB 系统盘</span><p className="mt-1">使用浏览器连接桌面。{selectedPreset.software_emulation ? '当前使用软件模拟，首次安装和启动较慢。' : '首次启动会安装 Windows。'}</p></>
-            )}
-          </div>
-        ) : <Field
+        <Field
           label={`GPU 型号与数量${selectedVgpuTotalCount ? ` · 已选 ${selectedVgpuTotalCount} 张（${selectedVgpuTotalGb} GB）` : ' · 纯 CPU'}`}
         >
           <VgpuModelPicker gpus={gpus} counts={vgpuCounts} onChange={setVgpuCounts} />
-        </Field>}
+        </Field>
 
         <Field label="使用时长">
           <div className="space-y-2">
@@ -542,7 +526,7 @@ export function CreateInstanceModal({
         </Field>
 
         <div className="grid gap-4 md:grid-cols-2">
-          <Field label={windows ? 'Windows 用户名' : 'SSH 用户名'}>
+          <Field label="SSH 用户名">
             <input
               required
               pattern="[a-z_][a-z0-9_\-]{0,31}"
@@ -551,10 +535,9 @@ export function CreateInstanceModal({
               className={monoInputClass}
             />
           </Field>
-          <Field label={windows ? 'Windows 登录密码' : 'SSH 密码'}>
+          <Field label="SSH 密码">
             <input
               type="password"
-              minLength={windows ? 8 : undefined}
               required
               value={sshPassword}
               onChange={(event) => setSshPassword(event.target.value)}
@@ -564,7 +547,7 @@ export function CreateInstanceModal({
           </Field>
         </div>
 
-        {!windows && canUseDesktop && (
+        {canUseDesktop && (
           <label className="flex h-9 items-center gap-2 rounded-lg border border-line bg-canvas px-3 text-[12px]">
             <input
               type="checkbox"
@@ -576,7 +559,6 @@ export function CreateInstanceModal({
           </label>
         )}
 
-        {!windows && <>
         <InstanceMountsEditor mounts={mounts} onChange={setMounts} />
 
         <div className="rounded-xl border border-line bg-canvas">
@@ -651,12 +633,11 @@ export function CreateInstanceModal({
           )}
         </div>
 
-        </>}
         <ErrorLine message={error} />
 
         <div className="flex justify-end gap-2 border-t border-line pt-4">
           <Button onClick={onClose}>取消</Button>
-          <Button type="submit" variant="primary" disabled={busy || Boolean(selectedPreset?.unavailable_reason)}>
+          <Button type="submit" variant="primary" disabled={busy}>
             {busy ? '提交中…' : '创建'}
           </Button>
         </div>
@@ -838,9 +819,6 @@ export function EditInstanceModal({
         if (!active) return
         const ready = items.filter((item) => item.status === 'ready')
         setImages(ready)
-        // 如果当前实例是桌面版镜像，回显对应基础镜像卡片
-        const desktopMatch = ready.find((item) => item.desktop_image === instance.image)
-        if (desktopMatch) setImage(desktopMatch.image)
       })
       .catch(() => undefined)
     api.gpus(true, instance.id).then((d) => active && setGpus(d)).catch(() => undefined)
@@ -860,15 +838,21 @@ export function EditInstanceModal({
   }, [gpus, instance.gpu_allocations, instance.gpu_ids, vgpuTouched])
 
   const selectedPreset = images.find((item) => item.image === image || item.desktop_image === image)
-  const canUseDesktop = Boolean(selectedPreset?.desktop_image) || /ubuntu/i.test(image)
+  const canUseDesktop = Boolean(selectedPreset?.desktop_image)
+    || /ubuntu/i.test(image)
+    || (image === instance.image && Boolean(instance.desktop_enabled))
   const resolvedImage =
     desktopEnabled && canUseDesktop && selectedPreset?.desktop_image
       ? selectedPreset.desktop_image
-      : image
+      : selectedPreset?.desktop_image === image ? selectedPreset.image : image
 
-  useEffect(() => {
-    if (!canUseDesktop) setDesktopEnabled(false)
-  }, [canUseDesktop])
+  function selectImage(next: string) {
+    setImage(next)
+    const preset = images.find((item) => item.image === next)
+    if (!preset?.desktop_image && !/ubuntu/i.test(next) && next !== instance.image) {
+      setDesktopEnabled(false)
+    }
+  }
 
   const cleanMounts = mounts.filter((m) => m.target.trim().startsWith('/'))
   const origCountsMap: Record<string, number> = {}
@@ -885,6 +869,7 @@ export function EditInstanceModal({
     (sum, p) => sum + (vgpuCounts[p.id] ?? 0) * p.memory_gb,
     0,
   )
+  const imageSettingsChanged = image !== instance.image || desktopEnabled !== Boolean(instance.desktop_enabled)
   const hardwareChanged =
     gpuChanged ||
     cpuLimit !== (instance.cpu_limit ?? 0) ||
@@ -892,8 +877,7 @@ export function EditInstanceModal({
     shmSizeGb !== (instance.shm_size_gb ?? 0) ||
     JSON.stringify(selectedDevices) !== JSON.stringify(instance.devices ?? []) ||
     JSON.stringify(cleanMounts) !== JSON.stringify(instance.mounts ?? []) ||
-    resolvedImage !== instance.image ||
-    desktopEnabled !== Boolean(instance.desktop_enabled)
+    (imageSettingsChanged && (resolvedImage !== instance.image || desktopEnabled !== Boolean(instance.desktop_enabled)))
 
   const willRestart = !stopped && hardwareChanged
 
@@ -912,8 +896,7 @@ export function EditInstanceModal({
       const updated = await api.updateInstance(instance.id, {
         name,
         note,
-        image: resolvedImage,
-        desktop_enabled: desktopEnabled && canUseDesktop,
+        ...(imageSettingsChanged ? { image: resolvedImage, desktop_enabled: desktopEnabled && canUseDesktop } : {}),
         ssh_user: sshUser.trim(),
         ...(sshPassword ? { ssh_password: sshPassword } : {}),
         ...(gpuChanged ? { gpu_requests: gpuRequests } : {}),
@@ -956,7 +939,7 @@ export function EditInstanceModal({
             <ImagePicker
               images={images}
               value={image}
-              onChange={setImage}
+              onChange={selectImage}
               matchDesktop
               maxHeightClass="max-h-[210px]"
             />
@@ -970,6 +953,9 @@ export function EditInstanceModal({
                 />
                 <span>启用远程桌面</span>
               </label>
+            )}
+            {image !== instance.image && selectedPreset?.desktop_image !== instance.image && (
+              <p className="text-xs text-muted">更换基础镜像时，旧环境会保存在「我的镜像」。</p>
             )}
           </div>
         </Field>

@@ -24,7 +24,8 @@
   - **管理员**在「系统概览」查看 Docker 状态、主机运行时间、CPU、内存、磁盘和负载。物理 GPU 卡片默认展示利用率、温度、功耗和显存用量，可展开查看趋势、占用实例和进程，也可展开告警查看详情。通过「我的实例」切换到个人视图。
   - **普通成员**在「我的概览」查看实例与配额。个人和共创实例按状态排列，运行中的实例可直接打开终端或已启用的桌面。SSH、镜像、资源配置和 GPU 规格列表按需展开，临期和到期实例在页首提醒。管理员的「我的实例」使用同一视图。
 - **独立内网 IP 实例（ipvlan L2）**：每个实例从局域网 IP 池分配独立 IP，SSH 固定 `22` 端口、Web VNC 固定 `6080` 端口，无需宿主机端口映射；平台自动创建宿主机 `ipvl706` shim 接口与 `/32` 路由，实现宿主机与实例互通。
-- **系统与桌面镜像**。Ubuntu 22.04/24.04、CentOS 7、Rocky Linux 9 支持预装 GNOME 和 noVNC 的 Linux 桌面。Windows 11 预设通过 [Dockur Windows](https://github.com/dockur/windows) 启动独立虚拟机，使用 2 核 CPU、4 GB 内存和 64 GB 虚拟系统盘。首次启动从微软下载 Windows 安装镜像，桌面使用创建时设置的账号密码。支持 KVM 加速，也可使用速度较慢的软件模拟。使用 Windows 需具备有效许可。
+- **系统与桌面镜像**。Ubuntu 22.04/24.04、CentOS 7、Rocky Linux 9 支持预装 GNOME 和 noVNC 的桌面。
+- **实例环境保留**。重启和调整资源会保留容器内的文件与软件。更换基础镜像时，旧环境会保存为私有镜像，实例的 `/data` 挂载会继续使用。
 - **实例共创与零停机转移**：
   - **实例共创**：支持创建者直接添加合作者，或其他成员点击「申请共创」；创建者/管理员通过页面顶部待审批提示条或「合作者」弹窗一键通过/拒绝，合作者拥有启动、停止、重启、编辑、Web 终端、文件管理、桌面、提交镜像、查看 Loss 等完整使用权限，仅不可销毁或转移实例；
   - **实例转移**：创建者或管理员可将实例零停机转移给其他成员，保留容器运行状态与宿主机 `/data` 持久化目录。
@@ -58,7 +59,7 @@
 | `/users` | 成员管理（管理员） | 新建/启停/删除成员、重置密码、调整实例配额 |
 | `/logs` | 操作日志（管理员） | 查看平台操作审计记录 |
 | `/settings` | 账户设置 | 修改登录密码、查看个人配额、切换亮暗主题 |
-| `/guide`（别名 `/docs`） | 使用文档 | 概览、Windows 与 Linux 实例连接、数据和租期、训练与助手指南。支持 `#overview` `#instances` `#storage-lease` `#multi-gpu` `#loss` `#assistant` `#film`。 |
+| `/guide`（别名 `/docs`） | 使用文档 | 概览、实例连接、数据和租期、训练与助手指南。支持 `#overview` `#instances` `#storage-lease` `#multi-gpu` `#loss` `#assistant` `#film`。 |
 
 ---
 
@@ -211,8 +212,6 @@ PRESET_REGISTRY=docker.m.daocloud.io sh deploy/desktop/build.sh centos7 rocky9
 | `JWT_SECRET` | 内置值 | 生产环境必须改为长随机字符串 |
 | `PUBLIC_HOST` / `API_PORT` | 自动探测 / `80` | 平台访问地址与监听端口（`network_mode: host`） |
 | `JOB_SFTP_PORT` | `2222` | 平台内置 SFTP 服务监听端口 |
-| `WINDOWS_VM_IMAGE` | `${PRESET_REGISTRY}/dockurr/windows:6.06` | Windows 11 虚拟桌面封装镜像，启动后通过实例 IP 的 `8006` 端口连接 |
-| `WINDOWS_VM_ALLOW_SOFTWARE` | `true` | 缺少 `/dev/kvm` 时允许软件模拟。设为 `false` 时，Windows 创建需要 KVM。Windows 运行方式均需要 `/dev/net/tun`。 |
 | `INSTANCE_NETWORK` | `706-lan` | 实例 ipvlan Docker 网络名 |
 | `INSTANCE_NET_PARENT` | 自动探测 | 宿主机物理网卡；留空按默认路由网卡探测 |
 | `INSTANCE_SUBNET` / `INSTANCE_GATEWAY` | 自动探测 | 实例局域网网段与网关 |

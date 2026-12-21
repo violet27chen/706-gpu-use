@@ -59,6 +59,7 @@ class Instance(Base):
     expires_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True, default=None)
     retain_until: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True, default=None)
     needs_recreate: Mapped[bool] = mapped_column(Boolean, default=False)
+    recreate_from_image: Mapped[str] = mapped_column(String(255), default="")
     progress: Mapped[int] = mapped_column(Integer, default=0)
     progress_stage: Mapped[str] = mapped_column(String(64), default="")
     container_id: Mapped[str] = mapped_column(String(128), default="")

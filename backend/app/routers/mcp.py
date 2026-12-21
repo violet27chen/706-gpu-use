@@ -9,7 +9,7 @@ from fastapi.responses import JSONResponse
 from pydantic import ValidationError
 from sqlalchemy.orm import Session
 
-from .. import config, schemas
+from .. import schemas
 from ..assistant import platform_instructions
 from ..auth import get_current_user
 from ..database import get_db
@@ -74,7 +74,7 @@ MCP_TOOLS: List[Dict[str, Any]] = [
     },
     {
         "name": "create_instance",
-        "description": "创建 Linux 或 Windows 实例。Linux GPU 使用 gpu_requests，Windows 使用浏览器桌面。",
+        "description": "创建 Linux 实例。使用 gpu_requests 申请 GPU。",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -97,8 +97,8 @@ MCP_TOOLS: List[Dict[str, Any]] = [
                 "cpu_limit": {"type": "integer", "default": 0, "description": "CPU 核数上限，0 表示不限"},
                 "memory_limit_gb": {"type": "integer", "default": 0, "description": "内存上限，单位 GB，0 表示不限"},
                 "shm_size_gb": {"type": "integer", "default": 0, "description": "共享内存，单位 GB，0 使用默认值"},
-                "ssh_user": {"type": "string", "default": "root", "description": "Linux SSH 或 Windows 桌面用户名"},
-                "ssh_password": {"type": "string", "description": "Linux 可自动生成，Windows 需要桌面密码"},
+                "ssh_user": {"type": "string", "default": "root", "description": "SSH 用户名"},
+                "ssh_password": {"type": "string", "description": "省略时自动生成 SSH 密码"},
                 "desktop_enabled": {"type": "boolean", "default": False, "description": "是否启用 Web 桌面"},
                 "note": {"type": "string", "default": "", "description": "实例备注"},
             },
@@ -350,10 +350,6 @@ def _dispatch_tool(name: str, args: Dict[str, Any], db: Session, current_user: U
         return images_router.list_images(scope=scope, db=db, current_user=current_user)
     if name == "create_instance":
         raw = dict(args)
-        if config.is_windows_image(raw.get("image", "")):
-            if not raw.get("ssh_password"):
-                raise HTTPException(status_code=400, detail="请在网页中设置 Windows 桌面密码并创建实例")
-            raw.setdefault("ssh_user", "workshop")
         if not raw.get("ssh_password"):
             raw["ssh_password"] = f"706-{secrets.token_urlsafe(9)}"
         payload = schemas.CreateInstanceRequest(**raw)
