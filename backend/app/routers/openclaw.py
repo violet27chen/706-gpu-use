@@ -285,7 +285,7 @@ fi
 ### 管理员专属权限与接口（当前账号为管理员，可用）
 - **跨账号实例运维**：可管理全平台任意成员实例，不受个人实例与 GPU 配额限制；误建实例可直接调用 `POST /api/instances/{id}/transfer`（`{"target_user_id": 2}`）零停机划转。对非自己名下实例执行停止、重启、修改、执行命令、转移或销毁前，必须先核对归属人与运行状态并征得确认。
 - 成员列表：`GET /api/users`
-- 创建成员：`POST /api/users`（`{"username","display_name","password","role":"user","max_instances":0,"max_gpus":4}`）
+- 创建成员：`POST /api/users`（`{"username","display_name","password","role":"user","max_instances":0,"max_gpus":0}`）
 - 更新成员/配额/停用：`PATCH /api/users/{id}`
 - 重置成员密码：`POST /api/users/{id}/reset-password`
 - 删除成员：`DELETE /api/users/{id}?force=false`（删除前必须二次确认）

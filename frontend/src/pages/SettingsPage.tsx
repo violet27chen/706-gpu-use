@@ -214,7 +214,7 @@ export function SettingsPage({
         {[
           ['角色', user.role === 'admin' ? '管理员' : '成员'],
           ['最大实例数', !user.max_instances ? '不限制' : String(user.max_instances)],
-          ['GPU 配额', !user.max_gpus ? '不限制' : `${user.max_gpus} 张`],
+          ['GPU 配额', '不限制'],
           ['状态', user.is_active ? '启用' : '禁用'],
           ['创建时间', user.created_at],
         ].map(([label, value]) => (

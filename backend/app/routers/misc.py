@@ -6,7 +6,7 @@ from fastapi import APIRouter, Depends
 from sqlalchemy.orm import Session
 
 from .. import system_metrics
-from ..auth import get_current_user, require_admin
+from ..auth import require_admin
 from ..database import get_db
 from ..models import OperationLog, User
 from ..serializers import log_out

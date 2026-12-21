@@ -9,7 +9,7 @@ from fastapi.responses import JSONResponse
 from pydantic import ValidationError
 from sqlalchemy.orm import Session
 
-from .. import schemas, system_metrics
+from .. import schemas
 from ..auth import get_current_user
 from ..database import get_db
 from ..models import User
@@ -26,38 +26,38 @@ MCP_PROTOCOL_VERSION = "2025-03-26"
 
 MCP_BASE_INSTRUCTIONS = (
     "你已通过 MCP 接入 706 工坊算力平台。"
-    "1) 创建实例前先调用 get_gpus 查看当前可申请的 GPU 型号规格与剩余可分配张数（vgpu_profiles）。"
-    "2) 创建实例统一使用 gpu_requests 按 GPU 型号与数量申请（从 get_gpus 返回的 vgpu_profiles 中选择 profile_id 与张数，如 rtx3050-6g / rtx4060-8g / rtx3060-12g / rtx4060ti-16g / rtx4090d-24g，支持混选，由平台自动调度分配），训练与推理时按所选显存上限合理设置 batch size 避免 OOM。"
+    "1) 创建实例前先调用 get_gpus 查看当前可申请的 GPU 型号规格列表（gpu_models）。"
+    "2) 创建实例统一使用 gpu_requests 按 GPU 型号与数量申请（从 get_gpus 返回的 gpu_models 中选择 profile_id 与张数，如 rtx3050-6g / rtx4060-8g / rtx3060-12g / rtx4060ti-16g / rtx4090d-24g，支持混选，由平台自动调度分配），训练与推理时按所选显存容量合理设置 batch size 避免 OOM。"
     "3) 若已有 expired（14 天到期保留期）或 stopped 的同类实例，优先用 renew_instance 原地复原而非重复新建。"
-    "4) 多卡实例运行训练/推理时默认充分利用全部已分配 GPU（如 torchrun --nproc_per_node=N 或 YOLO device=0,1,...），启动后用 nvidia-smi 复核各卡利用率与显存上限。"
+    "4) 多卡实例运行训练/推理时默认充分利用全部已分配 GPU（如 torchrun --nproc_per_node=N 或 YOLO device=0,1,...），启动后用 nvidia-smi 复核各卡利用率与显存。"
     "5) 严格使用用户明确指定的数据集路径与配置文件进行训练或微调，严禁自行猜测、替换、下载或回退到默认示例数据集（如 coco128、MNIST、随机合成假数据等）；若用户未提供数据路径或路径不存在，必须先停止并向用户确认。"
     "6) 代码、权重与日志统一保存在 /data，公共数据集直接读取 /datasets；自定义训练脚本默认每步/每轮追加写入 /data/loss.jsonl 或调用 push_instance_loss 以便平台实时展示 Loss 曲线。"
     "7) 支持实例共创与零停机转移：创建者可通过 add_collaborator/approve_collaborator/remove_collaborator 管理共创成员与审批合作申请，其他成员可通过 request_collaboration 申请加入他人实例共创；转移实例使用 transfer_instance（不重启实例）。"
 )
 
 MCP_ADMIN_INSTRUCTIONS = (
-    "8) 【管理员权限】当前账号为平台管理员，可跨账号管理全体成员实例、不受个人实例与 GPU 配额限制、可使用 transfer_instance 无停机免配额划转实例、可管理任意实例的共创成员与审批，并可调用 admin_list_users 与 admin_get_logs 查看成员配额及审计日志。"
+    "8) 【管理员权限】当前账号为平台管理员，可跨账号管理全体成员实例、不受个人实例配额限制、可使用 transfer_instance 无停机免配额划转实例、可管理任意实例的共创成员与审批，并可调用 admin_list_users 与 admin_get_logs 查看成员配额及审计日志。"
     "对非自己名下的他人实例执行停止、重启、修改、执行命令、转移或变更共创成员前，必须先向管理员明确汇报实例名、归属人及当前运行状态并征得确认，避免误中断他人任务。"
 )
 
 MCP_USER_INSTRUCTIONS = (
-    "8) 【普通成员权限】当前账号为普通成员，可管理自己名下及已加入共创的实例（查看其他未加入实例为只读）；可对他人实例发起 request_collaboration 申请合作，也可将自己名下实例通过 list_user_choices 与 transfer_instance 移交给队友（受目标成员配额限制）。"
+    "8) 【普通成员权限】当前账号为普通成员，可管理自己名下及已加入共创的实例（查看其他未加入实例为只读）；可对他人实例发起 request_collaboration 申请合作，也可将自己名下实例通过 list_user_choices 与 transfer_instance 移交给队友（受目标成员实例配额限制）。"
 )
 
 MCP_TOOLS: List[Dict[str, Any]] = [
     {
         "name": "get_account",
-        "description": "查看当前登录账号信息、角色以及实例与 GPU 配额。",
+        "description": "查看当前登录账号信息、角色以及实例配额。",
         "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
     },
     {
         "name": "get_gpus",
-        "description": "查看当前可申请的 GPU 型号规格与剩余可分配张数（vgpu_profiles）。创建实例前必须先调用。",
+        "description": "查看当前可申请的 GPU 型号规格列表（gpu_models，含型号、显存容量与单实例最多可选张数）。创建实例前必须先调用。",
         "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
     },
     {
         "name": "list_instances",
-        "description": "列出当前可见的算力实例，包含实例 ID、名称、状态（running/stopped/expired）、独立 IP、GPU 分配、租期到期时间与 14 天保留期。",
+        "description": "列出当前可见的算力实例，包含实例 ID、名称、状态（running/stopped/expired）、独立 IP、GPU 型号规格、租期到期时间与 14 天保留期。",
         "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
     },
     {
@@ -86,7 +86,7 @@ MCP_TOOLS: List[Dict[str, Any]] = [
                 "image": {"type": "string", "description": "镜像引用（从 list_images 的 image_ref 获取）"},
                 "gpu_requests": {
                     "type": "array",
-                    "description": "按 GPU 型号与张数申请（profile_id 从 get_gpus 的 vgpu_profiles 获取，如 rtx3050-6g / rtx4060-8g / rtx3060-12g / rtx4060ti-16g / rtx4090d-24g），支持混选",
+                    "description": "按 GPU 型号与张数申请（profile_id 从 get_gpus 的 gpu_models 获取，如 rtx3050-6g / rtx4060-8g / rtx3060-12g / rtx4060ti-16g / rtx4090d-24g），支持混选",
                     "items": {
                         "type": "object",
                         "properties": {
@@ -290,18 +290,49 @@ def _tool_result(data: Any, is_error: bool = False) -> Dict[str, Any]:
     }
 
 
+def _sanitize_instance_for_ai(item: Any) -> Any:
+    """移除宿主机路径、物理卡号与共享/切分内部字段，仅保留实例自身可见的 GPU 型号信息。"""
+    if not isinstance(item, dict):
+        return item
+    clean = dict(item)
+    allocs = clean.pop("gpu_allocations", None) or []
+    gpu_ids = clean.pop("gpu_ids", None) or []
+    clean.pop("gpu_shared", None)
+    clean.pop("host_dir", None)
+    clean["gpu_count"] = len(gpu_ids) if isinstance(gpu_ids, list) else len(allocs)
+    if isinstance(allocs, list) and allocs:
+        clean["gpus"] = [
+            {
+                "index": idx,
+                "model_name": str(a.get("model_name") or ""),
+                "memory_gb": int(a.get("memory_gb") or 0),
+            }
+            for idx, a in enumerate(allocs)
+            if isinstance(a, dict)
+        ]
+    return clean
+
+
 def _dispatch_tool(name: str, args: Dict[str, Any], db: Session, current_user: User) -> Any:
     if name == "get_account":
         return user_out(current_user)
     if name == "get_gpus":
         raw = gpus_router.list_gpus(db=db, current_user=current_user)
-        return {
-            "available": raw.get("available", False),
-            "vgpu_enabled": raw.get("vgpu_enabled", False),
-            "vgpu_profiles": raw.get("vgpu_profiles", []),
-        }
+        models = [
+            {
+                "profile_id": p.get("id"),
+                "name": p.get("short_name") or p.get("label"),
+                "model_name": p.get("model_name"),
+                "memory_gb": p.get("memory_gb"),
+                "max_per_instance": p.get("max_count_for_instance"),
+            }
+            for p in (raw.get("vgpu_profiles") or [])
+            if isinstance(p, dict)
+        ]
+        return {"available": raw.get("available", False), "gpu_models": models}
     if name == "list_instances":
-        return instances_router.list_instances(db=db, current_user=current_user)
+        rows = instances_router.list_instances(db=db, current_user=current_user)
+        return [_sanitize_instance_for_ai(r) for r in rows]
     if name == "list_images":
         scope = str(args.get("scope") or "all")
         return images_router.list_images(scope=scope, db=db, current_user=current_user)
@@ -310,23 +341,33 @@ def _dispatch_tool(name: str, args: Dict[str, Any], db: Session, current_user: U
         if not raw.get("ssh_password"):
             raw["ssh_password"] = f"706-{secrets.token_urlsafe(9)}"
         payload = schemas.CreateInstanceRequest(**raw)
-        return instances_router.create_instance(payload=payload, db=db, current_user=current_user)
+        return _sanitize_instance_for_ai(
+            instances_router.create_instance(payload=payload, db=db, current_user=current_user)
+        )
     if name == "renew_instance":
         inst_id = int(args["instance_id"])
         payload = schemas.RenewInstanceRequest(
             days=int(args.get("days", 7)),
             start_after=bool(args.get("start_after", True)),
         )
-        return instances_router.renew_instance(instance_id=inst_id, payload=payload, db=db, current_user=current_user)
+        return _sanitize_instance_for_ai(
+            instances_router.renew_instance(instance_id=inst_id, payload=payload, db=db, current_user=current_user)
+        )
     if name == "control_instance":
         inst_id = int(args["instance_id"])
         action = str(args.get("action") or "")
         if action == "start":
-            return instances_router.start_instance(instance_id=inst_id, db=db, current_user=current_user)
+            return _sanitize_instance_for_ai(
+                instances_router.start_instance(instance_id=inst_id, db=db, current_user=current_user)
+            )
         if action == "stop":
-            return instances_router.stop_instance(instance_id=inst_id, db=db, current_user=current_user)
+            return _sanitize_instance_for_ai(
+                instances_router.stop_instance(instance_id=inst_id, db=db, current_user=current_user)
+            )
         if action == "restart":
-            return instances_router.restart_instance(instance_id=inst_id, db=db, current_user=current_user)
+            return _sanitize_instance_for_ai(
+                instances_router.restart_instance(instance_id=inst_id, db=db, current_user=current_user)
+            )
         raise HTTPException(status_code=400, detail=f"不支持的操作: {action}")
     if name == "exec_in_instance":
         inst_id = int(args["instance_id"])
@@ -355,23 +396,33 @@ def _dispatch_tool(name: str, args: Dict[str, Any], db: Session, current_user: U
     if name == "transfer_instance":
         inst_id = int(args["instance_id"])
         payload = schemas.TransferInstanceRequest(target_user_id=int(args["target_user_id"]))
-        return instances_router.transfer_instance(instance_id=inst_id, payload=payload, current_user=current_user, db=db)
+        return _sanitize_instance_for_ai(
+            instances_router.transfer_instance(instance_id=inst_id, payload=payload, current_user=current_user, db=db)
+        )
     if name == "add_collaborator":
         inst_id = int(args["instance_id"])
         payload = schemas.AddCollaboratorRequest(user_id=int(args["user_id"]))
-        return instances_router.add_collaborator(instance_id=inst_id, payload=payload, current_user=current_user, db=db)
+        return _sanitize_instance_for_ai(
+            instances_router.add_collaborator(instance_id=inst_id, payload=payload, current_user=current_user, db=db)
+        )
     if name == "request_collaboration":
         inst_id = int(args["instance_id"])
         payload = schemas.RequestCollaborationRequest(note=str(args.get("note") or ""))
-        return instances_router.request_collaboration(instance_id=inst_id, payload=payload, current_user=current_user, db=db)
+        return _sanitize_instance_for_ai(
+            instances_router.request_collaboration(instance_id=inst_id, payload=payload, current_user=current_user, db=db)
+        )
     if name == "approve_collaborator":
         inst_id = int(args["instance_id"])
         target_uid = int(args["target_user_id"])
-        return instances_router.approve_collaborator(instance_id=inst_id, target_user_id=target_uid, current_user=current_user, db=db)
+        return _sanitize_instance_for_ai(
+            instances_router.approve_collaborator(instance_id=inst_id, target_user_id=target_uid, current_user=current_user, db=db)
+        )
     if name == "remove_collaborator":
         inst_id = int(args["instance_id"])
         target_uid = int(args["target_user_id"])
-        return instances_router.remove_collaborator(instance_id=inst_id, target_user_id=target_uid, current_user=current_user, db=db)
+        return _sanitize_instance_for_ai(
+            instances_router.remove_collaborator(instance_id=inst_id, target_user_id=target_uid, current_user=current_user, db=db)
+        )
     if name == "admin_list_users":
         if current_user.role != "admin":
             raise HTTPException(status_code=403, detail="需要管理员权限")

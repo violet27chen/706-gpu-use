@@ -35,7 +35,7 @@ function buildExternalAssistantPrompt(params: {
 - **跨账号实例运维**：可查看、启停、重启、续期、编辑、执行命令、销毁全平台任意成员的实例，且不受个人实例数与 GPU 配额限制。
 - **无停机免配额转移实例**：\`POST /api/instances/{id}/transfer\`（Body：\`{"target_user_id":2}\`）。误用管理员账号替成员建错实例时，直接调用此接口划转，实例不重启、任务不中断。
 - 成员列表与配额占用：\`GET /api/users\`
-- 创建成员：\`POST /api/users\`（Body：\`{"username","display_name","password","role":"user","max_instances":0,"max_gpus":4}\`）
+- 创建成员：\`POST /api/users\`（Body：\`{"username","display_name","password","role":"user","max_instances":0,"max_gpus":0}\`）
 - 修改成员/配额/启用停用：\`PATCH /api/users/{id}\`
 - 重置成员密码：\`POST /api/users/{id}/reset-password\`
 - 删除成员：\`DELETE /api/users/{id}?force=false\`（**执行前必须二次确认**）
@@ -184,7 +184,7 @@ function buildMcpSnippet(
 
 ## 连接信息（严禁在回复或日志中回显令牌原文）
 - MCP 名称：\`compute706\`
-- 绑定账号：\`${username}\`（角色：${isAdmin ? '管理员，含按虚拟 GPU 型号选卡/切分、跨账号实例运维、无配额转移、实例共创审批、成员与审计日志工具' : '普通成员，含按虚拟 GPU 型号选卡/切分、个人与共创实例管理、实例转移与合作申请工具'}）
+- 绑定账号：\`${username}\`（角色：${isAdmin ? '管理员，含按 GPU 型号选卡、跨账号实例运维、无配额转移、实例共创审批、成员与审计日志工具' : '普通成员，含按 GPU 型号选卡、个人与共创实例管理、实例转移与合作申请工具'}）
 - 传输协议：Streamable HTTP
 - MCP 端点：\`${mcpUrl}\`
 - 请求头：\`Authorization: Bearer ${token}\`
