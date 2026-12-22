@@ -11,6 +11,7 @@ import type {
   OpenClawAdminSettings,
   OpenClawDefaults,
   OpenClawInstance,
+  OpenClawModelTestResult,
   OpenClawTestMessage,
   OpenClawWechatStatus,
   OperationLog,
@@ -472,7 +473,7 @@ export const api = {
   openclawAdminSettings: () =>
     request<OpenClawAdminSettings>('/api/openclaw/admin/settings', undefined, { silent: true }),
   openclawTestModel: (messages: OpenClawTestMessage[]) =>
-    request<{ model: string; reply: string; elapsed_ms: number }>(
+    request<OpenClawModelTestResult>(
       '/api/openclaw/admin/model-test', json('POST', { messages }), { silent: true },
     ),
   openclawPrepull: () =>

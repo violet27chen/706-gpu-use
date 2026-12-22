@@ -1009,10 +1009,10 @@ def test_openclaw_admin_model(
     db: Session = Depends(get_db),
 ) -> Dict[str, Any]:
     settings = _get_admin_settings(db)
-    if not settings["default_base_url"] or not settings["default_model"]:
-        raise HTTPException(status_code=400, detail="请先保存默认接口地址和模型 ID。")
     started = time.monotonic()
     try:
+        if not settings["default_base_url"] or not settings["default_model"]:
+            raise ModelChatError("请先保存默认接口地址和模型 ID。")
         reply = chat_with_model(
             settings["default_provider"],
             settings["default_base_url"],
@@ -1021,8 +1021,15 @@ def test_openclaw_admin_model(
             [message.model_dump() for message in payload.messages],
         )
     except ModelChatError as exc:
-        raise HTTPException(status_code=502, detail=str(exc)) from None
+        return {
+            "ok": False,
+            "model": settings["default_model"],
+            "elapsed_ms": round((time.monotonic() - started) * 1000),
+            "message": str(exc),
+            "upstream_status": exc.upstream_status,
+        }
     return {
+        "ok": True,
         "model": settings["default_model"],
         "reply": reply,
         "elapsed_ms": round((time.monotonic() - started) * 1000),

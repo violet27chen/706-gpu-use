@@ -11,7 +11,9 @@ MAX_RESPONSE_BYTES = 1024 * 1024
 
 
 class ModelChatError(Exception):
-    pass
+    def __init__(self, message: str, upstream_status: int | None = None):
+        super().__init__(message)
+        self.upstream_status = upstream_status
 
 
 class _RejectRedirects(HTTPRedirectHandler):
@@ -21,6 +23,26 @@ class _RejectRedirects(HTTPRedirectHandler):
 
 def uses_anthropic_messages(provider: str) -> bool:
     return "anthropic" in provider.lower()
+
+
+def _upstream_error_message(error: HTTPError) -> str:
+    if error.code == 503:
+        try:
+            body = json.loads(error.read(16 * 1024))
+            if body["error"]["code"] == "no_healthy_account":
+                return "上游没有可用账号。请恢复模型服务的上游账号，或在默认配置中更换模型。"
+        except (ValueError, KeyError, TypeError, OSError, HTTPClientError):
+            pass
+        return "模型服务暂不可用，请稍后重试。"
+    if 300 <= error.code < 400:
+        return "模型接口发生重定向，请检查默认接口地址。"
+    return {
+        400: "模型接口拒绝了请求，请检查模型 ID 和接口兼容性。",
+        401: "模型服务未通过鉴权，请检查 API Key。",
+        403: "模型服务拒绝了访问，请检查 API Key 和模型权限。",
+        404: "未找到模型接口，请检查接口地址和模型 ID。",
+        429: "模型服务限流或额度不足，请检查额度后重试。",
+    }.get(error.code, "模型服务返回错误，请检查供应商状态。")
 
 
 def chat_with_model(
@@ -55,16 +77,8 @@ def chat_with_model(
         with build_opener(_RejectRedirects()).open(request, timeout=45) as response:
             raw = response.read(MAX_RESPONSE_BYTES + 1)
     except HTTPError as exc:
-        exc.close()
-        if exc.code in (401, 403):
-            message = "请检查 API Key 和模型访问权限。"
-        elif exc.code == 404:
-            message = "请检查接口地址和模型 ID。"
-        elif exc.code == 429:
-            message = "请检查模型额度或稍后重试。"
-        else:
-            message = "请检查供应商状态和模型配置。"
-        raise ModelChatError(f"模型接口返回 HTTP {exc.code}。{message}") from None
+        with exc:
+            raise ModelChatError(_upstream_error_message(exc), upstream_status=exc.code) from None
     except (TimeoutError, URLError) as exc:
         if isinstance(exc, TimeoutError) or isinstance(getattr(exc, "reason", None), TimeoutError):
             raise ModelChatError("等待模型回复超时。") from None

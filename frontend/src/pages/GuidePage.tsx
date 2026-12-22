@@ -177,7 +177,7 @@ export function GuidePage({ onNavigate }: { onNavigate: (page: PageId) => void }
               </div>
               <div>
                 <dt className="font-semibold text-fg">管理员对话测试</dt>
-                <dd className="mt-1">在「微信专属助手」保存全局默认配置，再打开「对话测试」发送消息。保存后的密钥会显示状态，留空保留原密钥，填写新密钥会覆盖原值。</dd>
+                <dd className="mt-1">在「微信专属助手」保存全局默认配置，再打开「对话测试」发送消息。发送失败时可查看上游状态并重试。密钥留空会保留原值，填写新密钥会覆盖原值。</dd>
               </div>
             </dl>
             <Button onClick={() => onNavigate('openclaw')}>

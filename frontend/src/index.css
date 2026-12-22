@@ -109,6 +109,56 @@ body,
   height: 100dvh;
 }
 
+.model-test-markdown {
+  font-size: .875rem;
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+}
+
+.model-test-markdown > * + * {
+  margin-top: .65rem;
+}
+
+.model-test-markdown :is(h1, h2, h3, h4, h5, h6) {
+  font-weight: 650;
+}
+
+.model-test-markdown ul {
+  list-style: disc;
+  padding-inline-start: 1.25rem;
+}
+
+.model-test-markdown ol {
+  list-style: decimal;
+  padding-inline-start: 1.25rem;
+}
+
+.model-test-markdown :is(pre, :not(pre) > code) {
+  border-radius: .5rem;
+  background: var(--raised);
+}
+
+.model-test-markdown pre {
+  overflow-x: auto;
+  padding: .75rem;
+  font-size: .8125rem;
+}
+
+.model-test-markdown :not(pre) > code {
+  padding: .1rem .3rem;
+}
+
+.model-test-markdown blockquote {
+  border-inline-start: 2px solid var(--line-strong);
+  padding-inline-start: .75rem;
+  color: var(--muted);
+}
+
+.model-test-markdown a {
+  color: var(--accent);
+  text-decoration: underline;
+}
+
 body {
   margin: 0;
   background: var(--bg);

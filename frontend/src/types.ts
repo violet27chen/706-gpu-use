@@ -406,3 +406,11 @@ export interface OpenClawTestMessage {
   role: 'user' | 'assistant'
   content: string
 }
+
+export type OpenClawModelTestResult = {
+  model: string
+  elapsed_ms: number
+} & (
+  | { ok: true; reply: string }
+  | { ok: false; message: string; upstream_status: number | null }
+)

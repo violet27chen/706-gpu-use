@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from 'react'
+import { lazy, Suspense, useEffect, useRef, useState, type ChangeEvent, type FormEvent } from 'react'
 import {
   Bot,
   Camera,
@@ -33,12 +33,13 @@ import {
   monoInputClass,
 } from '../components/ui'
 import { ExternalAssistantPanel } from '../components/ExternalAssistantPanel'
-import { OpenClawModelTest } from '../components/OpenClawModelTest'
 import {
   LLM_PROVIDER_PRESETS,
   LlmProviderFields,
   findProviderPreset,
 } from '../components/LlmProviderFields'
+
+const OpenClawModelTest = lazy(() => import('../components/OpenClawModelTest').then((module) => ({ default: module.OpenClawModelTest })))
 
 function resizeAvatarToDataUrl(file: File, maxSize = 160): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -582,7 +583,9 @@ export function OpenClawPage({ user }: { user: User }) {
       {tab === 'external' ? (
         <ExternalAssistantPanel user={user} />
       ) : tab === 'test' && isAdmin ? (
-        <OpenClawModelTest onOpenSettings={() => switchTab('builtin', true)} />
+        <Suspense fallback={<p role="status" className="p-4 text-sm text-muted">加载对话测试…</p>}>
+          <OpenClawModelTest onOpenSettings={() => switchTab('builtin', true)} />
+        </Suspense>
       ) : loading ? (
         <div className="rounded-xl border border-line bg-panel px-4 py-12 text-center text-[12px] text-faint">
           加载中…
