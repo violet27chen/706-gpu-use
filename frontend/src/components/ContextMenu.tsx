@@ -1,3 +1,5 @@
+'use client'
+
 import {
   createContext,
   useCallback,
@@ -7,8 +9,12 @@ import {
   useRef,
   useState,
   type ReactNode,
+  type RefObject,
 } from 'react'
+import { AnimatePresence, useIsPresent } from 'motion/react'
+import * as m from 'motion/react-m'
 import { RefreshCw, Scissors, Copy, ClipboardPaste, TextSelect } from 'lucide-react'
+import { menuScale, menuTransition } from './motion'
 import { copyText } from './ui'
 
 export interface MenuItem {
@@ -31,16 +37,48 @@ interface MenuState {
   x: number
   y: number
   items: MenuItem[]
+  trigger?: HTMLButtonElement
 }
 
 const ContextMenuContext = createContext<{
   openMenu: (event: MenuEvent, items: MenuItem[]) => void
+  openButtonMenu: (trigger: HTMLButtonElement, items: MenuItem[]) => void
+  trigger?: HTMLButtonElement
 } | null>(null)
 
 export function useContextMenu() {
   const ctx = useContext(ContextMenuContext)
   if (!ctx) throw new Error('ContextMenuProvider missing')
   return ctx
+}
+
+export function MenuButton({ label, items, className, children }: {
+  label: string
+  items: MenuItem[]
+  className?: string
+  children: ReactNode
+}) {
+  const ref = useRef<HTMLButtonElement>(null)
+  const { openButtonMenu, trigger } = useContextMenu()
+  return (
+    <button
+      ref={ref}
+      type="button"
+      title={label}
+      aria-label={label}
+      aria-haspopup="menu"
+      aria-expanded={!!trigger && trigger === ref.current}
+      onClick={(event) => openButtonMenu(event.currentTarget, items)}
+      onKeyDown={(event) => {
+        if (event.key !== 'ArrowDown') return
+        event.preventDefault()
+        openButtonMenu(event.currentTarget, items)
+      }}
+      className={className}
+    >
+      {children}
+    </button>
+  )
 }
 
 function editableTarget(target: EventTarget | null): HTMLInputElement | HTMLTextAreaElement | null {
@@ -162,9 +200,26 @@ export function ContextMenuProvider({ children }: { children: ReactNode }) {
     setMenu({ x: event.clientX, y: event.clientY, items })
   }, [])
 
+  const openButtonMenu = useCallback((trigger: HTMLButtonElement, items: MenuItem[]) => {
+    if (!items.length) return
+    const anchor = trigger.getBoundingClientRect()
+    setMenu((current) => current?.trigger === trigger ? null : {
+      x: anchor.right,
+      y: anchor.bottom + 6,
+      items,
+      trigger,
+    })
+  }, [])
+
+  const closeMenu = useCallback((restoreFocus = false) => {
+    if (restoreFocus && menu?.trigger?.isConnected) menu.trigger.focus({ preventScroll: true })
+    setMenu(null)
+  }, [menu])
+
   useEffect(() => {
     const onContext = (event: MouseEvent) => {
       event.preventDefault()
+      if (menuRef.current?.contains(event.target as Node)) return
       openedRef.current = false
       const x = event.clientX
       const y = event.clientY
@@ -182,73 +237,127 @@ export function ContextMenuProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     if (!menu) return
-    const close = () => setMenu(null)
-    const onDown = (event: MouseEvent) => {
-      if (menuRef.current && !menuRef.current.contains(event.target as Node)) close()
+    const close = () => closeMenu()
+    const onDown = (event: PointerEvent) => {
+      const target = event.target as Node
+      if (menuRef.current?.contains(target) || menu.trigger?.contains(target)) return
+      closeMenu(menuRef.current?.contains(document.activeElement) ?? false)
+    }
+    const onScroll = (event: Event) => {
+      if (event.target instanceof Node && menuRef.current?.contains(event.target)) return
+      close()
     }
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') close()
+      if (event.key === 'Escape' && !event.defaultPrevented) closeMenu(true)
     }
-    window.addEventListener('mousedown', onDown, true)
-    window.addEventListener('scroll', close, true)
+    window.addEventListener('pointerdown', onDown, true)
+    window.addEventListener('scroll', onScroll, true)
     window.addEventListener('resize', close)
     window.addEventListener('blur', close)
     window.addEventListener('keydown', onKey)
     return () => {
-      window.removeEventListener('mousedown', onDown, true)
-      window.removeEventListener('scroll', close, true)
+      window.removeEventListener('pointerdown', onDown, true)
+      window.removeEventListener('scroll', onScroll, true)
       window.removeEventListener('resize', close)
       window.removeEventListener('blur', close)
       window.removeEventListener('keydown', onKey)
     }
-  }, [menu])
+  }, [menu, closeMenu])
 
   useLayoutEffect(() => {
     const el = menuRef.current
     if (!el || !menu) return
-    const rect = el.getBoundingClientRect()
-    const left = Math.max(4, Math.min(menu.x, window.innerWidth - rect.width - 4))
-    const top = Math.max(4, Math.min(menu.y, window.innerHeight - rect.height - 4))
+    const width = el.offsetWidth
+    const height = el.offsetHeight
+    const anchor = menu.trigger?.getBoundingClientRect()
+    const opensUp = anchor && menu.y + height > window.innerHeight - 8
+    const x = anchor ? anchor.right - width : menu.x
+    const y = opensUp ? anchor.top - height - 6 : menu.y
+    const left = Math.max(8, Math.min(x, window.innerWidth - width - 8))
+    const top = Math.max(8, Math.min(y, window.innerHeight - height - 8))
     el.style.left = `${left}px`
     el.style.top = `${top}px`
+    el.style.transformOrigin = `${anchor ? 'right' : 'left'} ${opensUp || top < menu.y ? 'bottom' : 'top'}`
+    if (menu.trigger) el.querySelector<HTMLElement>('button:not(:disabled)')?.focus({ preventScroll: true })
   }, [menu])
 
   return (
-    <ContextMenuContext.Provider value={{ openMenu }}>
+    <ContextMenuContext.Provider value={{ openMenu, openButtonMenu, trigger: menu?.trigger }}>
       {children}
-      {menu && (
-        <div
-          ref={menuRef}
-          role="menu"
-          style={{ left: menu.x, top: menu.y }}
-          className="fixed z-[500] min-w-[156px] rounded-xl border border-strong bg-panel p-1 shadow-2xl"
-          onContextMenu={(event) => event.preventDefault()}
-        >
-          {menu.items.map((item, index) =>
-            item.divider ? (
-              <div key={`divider-${index}`} className="my-1 border-t border-line" />
-            ) : (
-              <button
-                key={`${item.label}-${index}`}
-                type="button"
-                role="menuitem"
-                disabled={item.disabled}
-                onClick={() => {
-                  if (item.disabled) return
-                  setMenu(null)
-                  item.onClick?.()
-                }}
-                className={`flex h-7 w-full items-center gap-2 rounded-md px-2.5 text-left text-[12px] disabled:cursor-not-allowed disabled:opacity-35 ${
-                  item.danger ? 'text-accent hover:bg-raised' : 'text-fg hover:bg-raised'
-                }`}
-              >
-                <span className="flex h-3.5 w-3.5 shrink-0 items-center justify-center text-muted">{item.icon}</span>
-                <span className="truncate">{item.label}</span>
-              </button>
-            ),
-          )}
-        </div>
-      )}
+      <AnimatePresence>
+        {menu && <MenuSurface key="action-menu" menu={menu} menuRef={menuRef} closeMenu={closeMenu} />}
+      </AnimatePresence>
     </ContextMenuContext.Provider>
+  )
+}
+
+function MenuSurface({ menu, menuRef, closeMenu }: {
+  menu: MenuState
+  menuRef: RefObject<HTMLDivElement>
+  closeMenu: (restoreFocus?: boolean) => void
+}) {
+  const present = useIsPresent()
+  useLayoutEffect(() => {
+    if (menuRef.current) menuRef.current.inert = !present
+  }, [present, menuRef])
+
+  return (
+    <m.div
+      ref={menuRef}
+      role="menu"
+      aria-label={menu.trigger?.getAttribute('aria-label') || '快捷菜单'}
+      aria-hidden={!present || undefined}
+      initial={{ opacity: 0, scale: menuScale }}
+      animate={{ opacity: 1, scale: 1 }}
+      exit={{ opacity: 0, scale: menuScale, transition: menuTransition }}
+      transition={menuTransition}
+      className="action-menu fixed z-[500] max-h-[min(70dvh,420px)] w-max min-w-[168px] max-w-[calc(100vw-1rem)] overflow-y-auto rounded-xl border border-line bg-panel p-1.5"
+      onContextMenu={(event) => event.preventDefault()}
+      onKeyDown={(event) => {
+        if (event.key === 'Escape' || event.key === 'Tab') {
+          if (event.key === 'Escape') {
+            event.preventDefault()
+            event.stopPropagation()
+          }
+          closeMenu(true)
+          return
+        }
+        const options = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('button:not(:disabled)'))
+        if (!options.length) return
+        const index = options.indexOf(document.activeElement as HTMLButtonElement)
+        let next: number
+        if (event.key === 'Home') next = 0
+        else if (event.key === 'End') next = options.length - 1
+        else if (event.key === 'ArrowDown') next = (index + 1) % options.length
+        else if (event.key === 'ArrowUp') next = (index <= 0 ? options.length : index) - 1
+        else return
+        event.preventDefault()
+        options[next].focus()
+      }}
+    >
+      {menu.items.map((item, index) =>
+        item.divider ? (
+          <div key={`divider-${index}`} role="separator" className="my-1 border-t border-line" />
+        ) : (
+          <button
+            key={`${item.label}-${index}`}
+            type="button"
+            role="menuitem"
+            tabIndex={menu.trigger ? -1 : undefined}
+            disabled={item.disabled}
+            onClick={() => {
+              closeMenu(true)
+              item.onClick?.()
+            }}
+            className={`flex h-8 w-full items-center gap-2 rounded-lg px-2.5 text-left text-[12px] focus-visible:outline-offset-[-2px] disabled:cursor-not-allowed disabled:opacity-45 ${
+              item.danger ? 'text-danger hover:bg-danger/10' : 'text-fg hover:bg-raised'
+            }`}
+          >
+            <span aria-hidden="true" className={`flex h-3.5 w-3.5 shrink-0 items-center justify-center ${item.danger ? 'text-danger' : 'text-faint'}`}>{item.icon}</span>
+            <span className="truncate">{item.label}</span>
+          </button>
+        ),
+      )}
+    </m.div>
   )
 }

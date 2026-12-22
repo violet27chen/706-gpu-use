@@ -7,6 +7,7 @@ import {
   Info,
   LogOut,
   Monitor,
+  MoreHorizontal,
   PackagePlus,
   Pencil,
   Play,
@@ -29,6 +30,7 @@ import {
   ErrorLine,
   PageHeader,
   ProgressBar,
+  SegmentedControl,
   StatusBadge,
   UserAvatar,
   copyText,
@@ -49,7 +51,7 @@ import {
 import { ImageLogo } from '../components/ImageLogo'
 import { FileManagerModal } from '../components/FileManagerModal'
 import { LossChartModal } from '../components/LossChartModal'
-import { useContextMenu, type MenuItem } from '../components/ContextMenu'
+import { MenuButton, useContextMenu, type MenuItem } from '../components/ContextMenu'
 
 function formatRemaining(seconds: number): string {
   if (seconds <= 0) return '即将到期'
@@ -69,26 +71,19 @@ function formatRemaining(seconds: number): string {
 function IconButton({
   title,
   onClick,
-  disabled,
   children,
-  danger,
 }: {
   title: string
   onClick: () => void
-  disabled?: boolean
   children: ReactNode
-  danger?: boolean
 }) {
   return (
     <button
       type="button"
       title={title}
       aria-label={title}
-      disabled={disabled}
       onClick={onClick}
-      className={`flex h-7 w-7 items-center justify-center rounded-md border border-line disabled:cursor-not-allowed disabled:opacity-30 sm:h-6 sm:w-6 ${
-        danger ? 'text-muted hover:border-fg hover:text-fg' : 'text-muted hover:border-accent hover:text-accent'
-      }`}
+      className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-line bg-panel text-muted hover:border-strong hover:text-fg"
     >
       {children}
     </button>
@@ -627,105 +622,43 @@ export function InstancesPage({
     }
     const running = instance.status === 'running'
     const expired = instance.status === 'expired'
-    const initializing = instance.status === 'initializing'
     const windows = instance.runtime === 'windows'
-    const canCommit = !windows && (running || instance.status === 'stopped' || expired)
+    const isStopped = instance.status === 'stopped'
+    const pendingCount = canAdminInstance(instance) ? instance.pending_requests?.length ?? 0 : 0
     return (
-      <div className="flex flex-wrap items-center gap-1.5">
-        <IconButton title="查看详情" onClick={() => setDetailInstance(instance)}>
-          <Info size={12} />
-        </IconButton>
-        <IconButton title="训练 Loss" onClick={() => setLossInstance(instance)}>
-          <TrendingDown size={12} />
-        </IconButton>
-        <IconButton
-          title={expired ? '复原并启动' : '启动'}
-          disabled={(instance.status !== 'stopped' && !expired) || busyId === instance.id}
-          onClick={() =>
-            expired ? setRenewing({ instance, startAfter: true }) : requestAction(instance, 'start')
-          }
-        >
-          <Play size={12} />
-        </IconButton>
-        <IconButton
-          title="续期"
-          disabled={initializing || busyId === instance.id}
-          onClick={() => setRenewing({ instance, startAfter: expired })}
-        >
-          <Clock size={12} />
-        </IconButton>
-        <IconButton
-          title="停止"
-          disabled={!running || busyId === instance.id}
-          onClick={() => requestAction(instance, 'stop')}
-        >
-          <Square size={12} />
-        </IconButton>
-        <IconButton
-          title="重启"
-          disabled={!running || busyId === instance.id}
-          onClick={() => requestAction(instance, 'restart')}
-        >
-          <RotateCw size={12} />
-        </IconButton>
-        <IconButton title="终端" disabled={!running || windows} onClick={() => onOpenTerminal(instance)}>
-          <TerminalSquare size={12} />
-        </IconButton>
-        <IconButton title="文件" disabled={!running || windows} onClick={() => setFileInstance(instance)}>
-          <FolderOpen size={12} />
-        </IconButton>
-        <IconButton
-          title="打包为镜像"
-          disabled={!canCommit}
-          onClick={() => setCommitting(instance)}
-        >
-          <PackagePlus size={12} />
-        </IconButton>
-        <div className="relative">
-          <IconButton
-            title={
-              (instance.pending_requests?.length ?? 0) > 0
-                ? `共创成员（${instance.pending_requests!.length} 条待审批）`
-                : '共创成员'
-            }
-            onClick={() => setCollabInstanceId(instance.id)}
+      <div className="flex items-center gap-2">
+        {running && (!windows || instance.desktop_enabled) && (
+          <Button className="instance-action" onClick={() => windows ? openDesktop(instance) : onOpenTerminal(instance)}>
+            {windows ? <Monitor aria-hidden="true" size={14} /> : <TerminalSquare aria-hidden="true" size={14} />}
+            {windows ? '桌面' : '终端'}
+          </Button>
+        )}
+        {(isStopped || expired) && (
+          <Button
+            className="instance-action"
+            disabled={busyId === instance.id}
+            onClick={() => expired ? setRenewing({ instance, startAfter: true }) : requestAction(instance, 'start')}
           >
-            <Users size={12} />
-          </IconButton>
-          {(instance.pending_requests?.length ?? 0) > 0 && canAdminInstance(instance) && (
-            <span className="pointer-events-none absolute -right-1 -top-1 flex h-3.5 min-w-[14px] items-center justify-center rounded-full bg-accent px-1 text-[9px] font-medium text-canvas">
-              {instance.pending_requests!.length}
-            </span>
+            <Play aria-hidden="true" size={13} />
+            {expired ? '复原' : '启动'}
+          </Button>
+        )}
+        <MenuButton
+          label={pendingCount ? `更多操作 · ${pendingCount} 条待审批` : '更多操作'}
+          items={buildMenu(instance)}
+          className="relative flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-line bg-panel text-muted hover:border-strong hover:text-fg aria-expanded:border-accent/40 aria-expanded:bg-accent-soft aria-expanded:text-accent"
+        >
+          <MoreHorizontal aria-hidden="true" size={17} />
+          {pendingCount > 0 && (
+            <span aria-hidden="true" className="absolute right-1 top-1 h-1.5 w-1.5 rounded-full bg-accent ring-2 ring-panel" />
           )}
-        </div>
-        <IconButton title="编辑" disabled={initializing || windows} onClick={() => setEditing(instance)}>
-          <Pencil size={12} />
-        </IconButton>
-        {canAdminInstance(instance) && (
-          <IconButton
-            title="转移"
-            disabled={initializing || busyId === instance.id}
-            onClick={() => setTransferring(instance)}
-          >
-            <ArrowRightLeft size={12} />
-          </IconButton>
-        )}
-        {canAdminInstance(instance) && (
-          <IconButton
-            title="销毁"
-            danger
-            disabled={initializing || busyId === instance.id}
-            onClick={() => setDestroying(instance)}
-          >
-            <Trash2 size={12} />
-          </IconButton>
-        )}
+        </MenuButton>
       </div>
     )
   }
 
   return (
-    <div className="min-w-0">
+    <div className="instances-page min-w-0">
       <PageHeader
         title="实例管理"
         action={
@@ -745,40 +678,27 @@ export function InstancesPage({
       />
 
       {(otherAllInstances.length > 0 || (owners.length > 1 && scopeTab !== 'mine')) && (
-          <div className="mb-4 flex flex-wrap items-center gap-2.5">
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-2.5">
             {otherAllInstances.length > 0 && (
-              <div role="group" aria-label="实例范围" className="flex flex-wrap items-center rounded-lg border border-line bg-panel p-1 text-xs sm:text-sm">
-                {(
-                  [
-                    ['all', `全部 (${instances.length})`],
-                    ['mine', `我的 (${myAllInstances.length})`],
-                    ['others', `其他成员 (${otherAllInstances.length})`],
-                  ] as const
-                ).map(([id, label]) => (
-                  <button
-                    key={id}
-                    type="button"
-                    aria-pressed={scopeTab === id}
-                    onClick={() => selectScopeTab(id)}
-                    className={`min-h-8 rounded-md px-2.5 transition-colors ${
-                      scopeTab === id
-                        ? 'bg-accent-soft font-medium text-accent'
-                        : 'text-muted hover:text-fg'
-                    }`}
-                  >
-                    {label}
-                  </button>
-                ))}
-              </div>
+              <SegmentedControl
+                label="实例范围"
+                value={scopeTab}
+                onChange={selectScopeTab}
+                options={[
+                  { id: 'all', label: '全部', count: instances.length },
+                  { id: 'mine', label: '我的', count: myAllInstances.length },
+                  { id: 'others', label: '其他成员', count: otherAllInstances.length },
+                ]}
+              />
             )}
             {owners.length > 1 && scopeTab !== 'mine' && (
               <select
                 value={ownerFilter}
                 onChange={(e) => setOwnerFilter(e.target.value)}
                 aria-label="按成员筛选"
-                className="h-10 max-w-full rounded-lg border border-line bg-panel px-2.5 text-sm text-fg"
+                className="h-10 max-w-full rounded-xl border border-line bg-panel pl-3 pr-2.5 text-xs text-muted"
               >
-                <option value="all">全部成员 ({instances.length})</option>
+                <option value="all">全部成员</option>
                 {owners.map(([username, label]) => (
                   <option key={username} value={username}>
                     {label}
@@ -893,9 +813,9 @@ export function InstancesPage({
         <ErrorLine message={error} />
       </div>
 
-      <div className="hidden overflow-x-auto rounded-xl border border-line lg:block">
-        <table className="w-full min-w-[1060px] border-collapse text-left">
-          <thead className="bg-raised">
+      <div className="instance-table overflow-x-auto rounded-2xl border border-line bg-panel shadow-card">
+        <table className="w-full min-w-[860px] border-collapse text-left">
+          <thead className="bg-raised/60">
             <tr>
               {[
                 '实例名',
@@ -909,7 +829,7 @@ export function InstancesPage({
               ].map((title) => (
                 <th
                   key={title}
-                  className="mono border-b border-line px-3 py-2.5 text-[9px] font-normal tracking-[0.1em] text-faint"
+                  className="whitespace-nowrap border-b border-line px-3 py-3.5 text-[11px] font-medium text-muted"
                 >
                   {title}
                 </th>
@@ -945,8 +865,8 @@ export function InstancesPage({
                     }}
                     className={`border-b border-line last:border-b-0 transition-colors ${
                       mine
-                        ? 'border-l-2 border-l-accent bg-panel hover:bg-raised'
-                        : 'border-l-2 border-l-transparent bg-canvas/50 opacity-80 hover:bg-raised hover:opacity-100'
+                        ? 'border-l-2 border-l-accent bg-panel hover:bg-raised/60'
+                        : 'border-l-2 border-l-transparent bg-panel hover:bg-raised/60'
                     }`}
                   >
                 <td className="px-3 py-2.5 align-middle">
@@ -1091,7 +1011,7 @@ export function InstancesPage({
                 <td className="px-3 py-2.5">
                   {canManageInstance(instance) && instance.ssh_command ? (
                     <div className="flex items-center gap-2">
-                      <span className="mono whitespace-nowrap text-[10px] text-muted">{instance.ssh_command}</span>
+                      <span title={instance.ssh_command} className="mono max-w-[14rem] truncate text-[10px] text-muted">{instance.ssh_command}</span>
                       <CopyButton text={instance.ssh_command} label="复制 SSH 命令" />
                     </div>
                   ) : (
@@ -1142,7 +1062,7 @@ export function InstancesPage({
         {!visibleInstances.length && <EmptyState>暂无实例</EmptyState>}
       </div>
 
-      <div className="space-y-3 lg:hidden">
+      <div className="instance-cards space-y-3">
         {[...myInstances, ...otherInstances].map((instance, idx) => {
           const mine = isMine(instance)
           const showMineHeader = mine && idx === 0 && otherInstances.length > 0
@@ -1164,10 +1084,10 @@ export function InstancesPage({
                   const items = buildMenu(instance);
                   if (items.length) openMenu(event, items);
                 }}
-                className={`rounded-xl border p-3.5 ${
+                className={`rounded-2xl border bg-panel p-4 shadow-card ${
                   mine
-                    ? 'border-accent/40 border-l-2 border-l-accent bg-panel'
-                    : 'border-line bg-canvas/50 opacity-85'
+                    ? 'border-line border-l-2 border-l-accent'
+                    : 'border-line'
                 }`}
               >
                 <div className="flex items-start justify-between gap-2">

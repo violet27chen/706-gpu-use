@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import { Check, ChevronDown } from 'lucide-react'
 import { Field, inputClass, monoInputClass } from './ui'
 
@@ -197,6 +197,7 @@ export function LlmProviderFields({
   const [customMode, setCustomMode] = useState<boolean>(() => Boolean(provider && !matchedPreset))
   const [modelMenuOpen, setModelMenuOpen] = useState(false)
   const comboboxRef = useRef<HTMLDivElement | null>(null)
+  const keyStatusId = useId()
 
   const activePreset = customMode ? undefined : matchedPreset
   const selectValue = customMode || !matchedPreset ? CUSTOM_PROVIDER_ID : matchedPreset.id
@@ -350,11 +351,16 @@ export function LlmProviderFields({
       <Field label={resolvedApiKeyLabel}>
         <input
           type="password"
+          autoComplete="new-password"
           value={apiKey}
           onChange={(e) => onChange({ apiKey: e.target.value })}
-          placeholder={hasExistingKey ? '••••••••' : activePreset?.apiKeyPlaceholder || 'sk-...'}
+          placeholder={hasExistingKey ? '输入新密钥以替换' : activePreset?.apiKeyPlaceholder || '输入 API Key'}
+          aria-describedby={keyStatusId}
           className={monoInputClass}
         />
+        <span id={keyStatusId} className={`mt-1.5 block text-xs ${hasExistingKey ? 'text-ok' : 'text-muted'}`}>
+          {hasExistingKey ? '密钥已保存' : '未设置密钥'}
+        </span>
       </Field>
     </>
   )

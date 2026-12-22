@@ -4,6 +4,7 @@ import {
   Camera,
   CheckCircle2,
   ExternalLink,
+  MessageSquareText,
   Play,
   QrCode,
   RefreshCw,
@@ -32,6 +33,7 @@ import {
   monoInputClass,
 } from '../components/ui'
 import { ExternalAssistantPanel } from '../components/ExternalAssistantPanel'
+import { OpenClawModelTest } from '../components/OpenClawModelTest'
 import {
   LLM_PROVIDER_PRESETS,
   LlmProviderFields,
@@ -82,30 +84,39 @@ function statusBadge(status: OpenClawInstance['status']) {
   )
 }
 
-function assistantTabFromPath(pathname: string): 'external' | 'builtin' {
+const ASSISTANT_TAB_PATHS = {
+  external: '/assistant/prompt',
+  builtin: '/assistant/openclaw',
+  test: '/assistant/test',
+} as const
+
+type AssistantTab = keyof typeof ASSISTANT_TAB_PATHS
+
+function assistantTabFromPath(pathname: string, isAdmin: boolean): AssistantTab {
   const clean = pathname.replace(/\/+$/, '')
-  if (clean === '/assistant/openclaw' || clean === '/openclaw') return 'builtin'
+  if (clean === ASSISTANT_TAB_PATHS.builtin || clean === '/openclaw') return 'builtin'
+  if (clean === ASSISTANT_TAB_PATHS.test && isAdmin) return 'test'
   return 'external'
 }
 
 export function OpenClawPage({ user }: { user: User }) {
   const isAdmin = user.role === 'admin'
   const avatarFileRef = useRef<HTMLInputElement | null>(null)
-  const [tab, setTab] = useState<'external' | 'builtin'>(() => assistantTabFromPath(window.location.pathname))
+  const [tab, setTab] = useState<AssistantTab>(() => assistantTabFromPath(window.location.pathname, isAdmin))
 
-  function switchTab(next: 'external' | 'builtin') {
+  function switchTab(next: AssistantTab, openDefaults = false) {
     setTab(next)
-    const target = next === 'builtin' ? '/assistant/openclaw' : '/assistant/prompt'
-    if (window.location.pathname !== target) {
+    const target = ASSISTANT_TAB_PATHS[next] + (openDefaults ? '#defaults' : '')
+    if (window.location.pathname + window.location.hash !== target) {
       window.history.pushState({ tab: next }, '', target)
     }
   }
 
   useEffect(() => {
-    const onPopState = () => setTab(assistantTabFromPath(window.location.pathname))
+    const onPopState = () => setTab(assistantTabFromPath(window.location.pathname, isAdmin))
     window.addEventListener('popstate', onPopState)
     return () => window.removeEventListener('popstate', onPopState)
-  }, [])
+  }, [isAdmin])
   const [instance, setInstance] = useState<OpenClawInstance | null>(null)
   const [defaults, setDefaults] = useState<OpenClawDefaults | null>(null)
   const [loading, setLoading] = useState(true)
@@ -145,6 +156,8 @@ export function OpenClawPage({ user }: { user: User }) {
   const [adminApiKey, setAdminApiKey] = useState('')
   const [adminList, setAdminList] = useState<OpenClawInstance[]>([])
   const [adminMsg, setAdminMsg] = useState('')
+  const [adminError, setAdminError] = useState('')
+  const [savingAdmin, setSavingAdmin] = useState(false)
   const [prepulling, setPrepulling] = useState(false)
   const [prepullProgress, setPrepullProgress] = useState(0)
   const [prepullLabel, setPrepullLabel] = useState('')
@@ -191,23 +204,33 @@ export function OpenClawPage({ user }: { user: User }) {
 
   async function loadAdmin() {
     if (!isAdmin) return
-    try {
-      const [cfg, rows] = await Promise.all([
-        api.openclawAdminSettings(),
-        api.openclawAdminInstances(),
-      ])
+    const [configResult, instanceResult] = await Promise.allSettled([
+      api.openclawAdminSettings(),
+      api.openclawAdminInstances(),
+    ])
+    if (configResult.status === 'fulfilled') {
+      const cfg = configResult.value
       setAdminCfg(cfg)
       setAdminMemInput(String(cfg.memory_limit_mb ?? 2048))
-      setAdminList(rows)
-    } catch {
-      /* 忽略管理面板加载失败 */
+    } else {
+      setAdminError('读取全局默认配置失败。')
     }
+    if (instanceResult.status === 'fulfilled') setAdminList(instanceResult.value)
   }
 
   useEffect(() => {
     void loadMe(false)
     if (isAdmin) void loadAdmin()
   }, [isAdmin])
+
+  const hasAdminConfig = Boolean(adminCfg)
+  useEffect(() => {
+    if (tab === 'builtin' && !loading && hasAdminConfig && window.location.hash === '#defaults') {
+      const form = document.getElementById('defaults')
+      form?.focus({ preventScroll: true })
+      form?.scrollIntoView({ block: 'start' })
+    }
+  }, [tab, loading, hasAdminConfig])
 
   // 定期静默同步实例真实状态，避免容器退出后界面仍显示运行中
   useEffect(() => {
@@ -459,14 +482,15 @@ export function OpenClawPage({ user }: { user: User }) {
 
   async function handleSaveAdmin(event: FormEvent) {
     event.preventDefault()
-    if (!adminCfg) return
+    if (!adminCfg || savingAdmin) return
     const parsedMem = parseInt(adminMemInput.trim(), 10)
     if (!Number.isFinite(parsedMem) || parsedMem < 256 || parsedMem > 16384) {
-      setError('单实例内存上限请输入 256 ～ 16384 之间的整数 (MB)')
+      setAdminError('单实例内存上限需为 256 至 16384 MB。')
       return
     }
     setAdminMsg('')
-    setError('')
+    setAdminError('')
+    setSavingAdmin(true)
     try {
       const updated = await api.openclawUpdateAdminSettings({
         image: adminCfg.image.trim(),
@@ -482,7 +506,9 @@ export function OpenClawPage({ user }: { user: User }) {
       setAdminMsg('全局默认配置已保存，已有实例重启后生效。')
       void loadMe(true)
     } catch (err) {
-      setError(err instanceof Error ? err.message : '保存全局配置失败')
+      setAdminError(err instanceof Error ? err.message : '保存全局配置失败')
+    } finally {
+      setSavingAdmin(false)
     }
   }
 
@@ -509,10 +535,11 @@ export function OpenClawPage({ user }: { user: User }) {
       <PageHeader
         title="我的助手"
         action={
-          <div className="inline-flex h-8 items-center rounded-lg border border-line bg-canvas p-0.5 text-[12px]">
+          <div className="inline-flex flex-wrap items-center rounded-lg border border-line bg-canvas p-0.5 text-[12px]">
             <button
               type="button"
               onClick={() => switchTab('external')}
+              aria-pressed={tab === 'external'}
               className={`inline-flex h-7 items-center gap-1.5 rounded-md px-3 transition ${
                 tab === 'external'
                   ? 'bg-panel font-medium text-fg shadow-sm'
@@ -525,6 +552,7 @@ export function OpenClawPage({ user }: { user: User }) {
             <button
               type="button"
               onClick={() => switchTab('builtin')}
+              aria-pressed={tab === 'builtin'}
               className={`inline-flex h-7 items-center gap-1.5 rounded-md px-3 transition ${
                 tab === 'builtin'
                   ? 'bg-panel font-medium text-fg shadow-sm'
@@ -534,12 +562,27 @@ export function OpenClawPage({ user }: { user: User }) {
               <Bot size={13} />
               微信专属助手
             </button>
+            {isAdmin && (
+              <button
+                type="button"
+                onClick={() => switchTab('test')}
+                aria-pressed={tab === 'test'}
+                className={`inline-flex h-7 items-center gap-1.5 rounded-md px-3 transition ${
+                  tab === 'test' ? 'bg-panel font-medium text-fg shadow-sm' : 'text-muted hover:text-fg'
+                }`}
+              >
+                <MessageSquareText size={13} />
+                对话测试
+              </button>
+            )}
           </div>
         }
       />
 
       {tab === 'external' ? (
         <ExternalAssistantPanel user={user} />
+      ) : tab === 'test' && isAdmin ? (
+        <OpenClawModelTest onOpenSettings={() => switchTab('builtin', true)} />
       ) : loading ? (
         <div className="rounded-xl border border-line bg-panel px-4 py-12 text-center text-[12px] text-faint">
           加载中…
@@ -869,9 +912,10 @@ export function OpenClawPage({ user }: { user: User }) {
         </div>
       )}
 
+      {isAdmin && !adminCfg && <ErrorLine message={adminError} />}
       {isAdmin && adminCfg && (
         <div className="space-y-4 pt-2">
-          <form onSubmit={handleSaveAdmin} className="rounded-xl border border-line bg-panel p-4 shadow-card">
+          <form id="defaults" tabIndex={-1} onSubmit={handleSaveAdmin} className="scroll-mt-4 rounded-xl border border-line bg-panel p-4 shadow-card">
             <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
               <div className="flex flex-wrap items-center gap-2">
                 <span className="text-[13px] font-semibold text-fg">管理员全局默认配置</span>
@@ -885,9 +929,9 @@ export function OpenClawPage({ user }: { user: User }) {
                   </span>
                 )}
               </div>
-              {adminMsg && <span className="text-[11px] text-ok">{adminMsg}</span>}
+              {adminMsg && <span role="status" className="text-[11px] text-ok">{adminMsg}</span>}
             </div>
-            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+            <fieldset disabled={savingAdmin} className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
               <Field label="默认镜像">
                 <input
                   value={adminCfg.image}
@@ -929,13 +973,14 @@ export function OpenClawPage({ user }: { user: User }) {
                   if (patch.apiKey !== undefined) setAdminApiKey(patch.apiKey)
                 }}
               />
-            </div>
+            </fieldset>
             <div className="mt-4 space-y-3">
+              <ErrorLine message={adminError} />
               <div className="flex flex-wrap items-center gap-2">
-                <Button type="submit" variant="primary">
-                  保存全局默认配置
+                <Button type="submit" variant="primary" disabled={savingAdmin}>
+                  {savingAdmin ? '保存中…' : '保存全局默认配置'}
                 </Button>
-                <Button disabled={prepulling} onClick={() => void handlePrepull()}>
+                <Button disabled={savingAdmin || prepulling} onClick={() => void handlePrepull()}>
                   <RefreshCw size={13} className={prepulling ? 'animate-spin' : ''} />
                   {prepulling ? '正在拉取缓存…' : '预缓存镜像'}
                 </Button>

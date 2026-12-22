@@ -55,6 +55,7 @@
 | `/assistant` / `/assistant/prompt` | AI 助手（提示词接入） | 复制外部 AI 提示词（自动区分管理员/普通成员） |
 | `/assistant/mcp` | AI 助手（MCP 接入） | 复制 `/mcp` 端点配置与 API Token |
 | `/assistant/openclaw`（别名 `/openclaw`） | AI 助手（微信专属助手） | 启动与管理个人 OpenClaw 微信助手实例 |
+| `/assistant/test` | 对话测试 | 管理员使用已保存的全局默认配置验证模型回复 |
 | `/storage` | 文件管理 | 浏览和管理宿主机持久化 `/data` 文件 |
 | `/images` | 镜像管理 | 查看本地镜像、拉取镜像、提交容器为新镜像 |
 | `/users` | 成员管理（管理员） | 新建/启停/删除成员、重置密码、调整实例配额 |

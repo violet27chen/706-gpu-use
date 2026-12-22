@@ -175,6 +175,10 @@ export function GuidePage({ onNavigate }: { onNavigate: (page: PageId) => void }
                 <dt className="font-semibold text-fg">微信专属助手</dt>
                 <dd className="mt-1">打开「微信专属助手」，认领并配置助手后生成二维码，在微信中扫码绑定。</dd>
               </div>
+              <div>
+                <dt className="font-semibold text-fg">管理员对话测试</dt>
+                <dd className="mt-1">在「微信专属助手」保存全局默认配置，再打开「对话测试」发送消息。保存后的密钥会显示状态，留空保留原密钥，填写新密钥会覆盖原值。</dd>
+              </div>
             </dl>
             <Button onClick={() => onNavigate('openclaw')}>
               打开我的助手 <ArrowRight aria-hidden="true" size={14} />

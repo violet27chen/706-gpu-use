@@ -19,8 +19,9 @@ from sqlalchemy.orm import Session
 from .. import config, docker_client, schemas
 from ..assistant import PLATFORM_ADMIN_API_GUIDE, PLATFORM_API_GUIDE, platform_instructions
 from ..auth import create_access_token, get_current_user, require_admin
-from ..database import SessionLocal, get_db
-from ..models import OpenClawInstance, SystemSetting, User
+from ..database import SessionLocal, get_db, get_setting, set_setting
+from ..model_chat import ModelChatError, chat_with_model, uses_anthropic_messages
+from ..models import OpenClawInstance, User
 from ..utils import log_action
 from .mcp import MCP_SERVER_VERSION, available_tools
 
@@ -54,32 +55,24 @@ _login_lock = threading.Lock()
 _login_states: Dict[int, Dict[str, Any]] = {}
 
 
-def _get_setting(db: Session, key: str, default: str = "") -> str:
-    row = db.get(SystemSetting, key)
-    return row.value if row is not None else default
-
-
-def _set_setting(db: Session, key: str, value: str) -> None:
-    row = db.get(SystemSetting, key)
-    if row is None:
-        db.add(SystemSetting(key=key, value=value))
-    else:
-        row.value = value
+def _normalize_admin_api_key(value: str) -> str:
+    key = value.strip()
+    return key if key.strip("*•") else ""
 
 
 def _get_admin_settings(db: Session) -> Dict[str, Any]:
-    raw_mem = _get_setting(db, _SETTING_KEYS["memory_limit_mb"], str(config.OPENCLAW_DEFAULT_MEMORY_MB))
+    raw_mem = get_setting(db, _SETTING_KEYS["memory_limit_mb"], str(config.OPENCLAW_DEFAULT_MEMORY_MB))
     try:
         mem = max(256, min(16384, int(raw_mem)))
     except ValueError:
         mem = config.OPENCLAW_DEFAULT_MEMORY_MB
     return {
-        "image": _get_setting(db, _SETTING_KEYS["image"], config.OPENCLAW_IMAGE) or config.OPENCLAW_IMAGE,
+        "image": get_setting(db, _SETTING_KEYS["image"], config.OPENCLAW_IMAGE) or config.OPENCLAW_IMAGE,
         "memory_limit_mb": mem,
-        "default_provider": _get_setting(db, _SETTING_KEYS["default_provider"], "openai") or "openai",
-        "default_base_url": _get_setting(db, _SETTING_KEYS["default_base_url"], ""),
-        "default_model": _get_setting(db, _SETTING_KEYS["default_model"], ""),
-        "default_api_key": _get_setting(db, _SETTING_KEYS["default_api_key"], ""),
+        "default_provider": get_setting(db, _SETTING_KEYS["default_provider"], "openai") or "openai",
+        "default_base_url": get_setting(db, _SETTING_KEYS["default_base_url"]),
+        "default_model": get_setting(db, _SETTING_KEYS["default_model"]),
+        "default_api_key": _normalize_admin_api_key(get_setting(db, _SETTING_KEYS["default_api_key"])),
     }
 
 
@@ -228,7 +221,7 @@ def _resolve_env(
         env["OPENAI_MODEL"] = model
         env["OPENCLAW_MODEL"] = model
     if api_key:
-        if "anthropic" in provider.lower():
+        if uses_anthropic_messages(provider):
             env["ANTHROPIC_API_KEY"] = api_key
         elif "gemini" in provider.lower() or "google" in provider.lower():
             env["GEMINI_API_KEY"] = api_key
@@ -395,7 +388,7 @@ def _write_state_config(
         provider_key = re.sub(r"[^a-z0-9_-]+", "-", provider_raw.lower()).strip("-") or "custom"
         if provider_key in ("openai", "anthropic", "google", "gemini"):
             provider_key = f"custom-{provider_key}"
-        api_type = "anthropic-messages" if "anthropic" in provider_raw.lower() else "openai-completions"
+        api_type = "anthropic-messages" if uses_anthropic_messages(provider_raw) else "openai-completions"
         models_section = existing.setdefault("models", {})
         models_section["mode"] = "merge"
         providers_section = models_section.setdefault("providers", {})
@@ -1009,31 +1002,61 @@ def prepull_openclaw_image(
         raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=f"拉取缓存失败：{exc}")
 
 
+@router.post("/admin/model-test")
+def test_openclaw_admin_model(
+    payload: schemas.OpenClawModelTestRequest,
+    _admin: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+) -> Dict[str, Any]:
+    settings = _get_admin_settings(db)
+    if not settings["default_base_url"] or not settings["default_model"]:
+        raise HTTPException(status_code=400, detail="请先保存默认接口地址和模型 ID。")
+    started = time.monotonic()
+    try:
+        reply = chat_with_model(
+            settings["default_provider"],
+            settings["default_base_url"],
+            settings["default_model"],
+            settings["default_api_key"],
+            [message.model_dump() for message in payload.messages],
+        )
+    except ModelChatError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from None
+    return {
+        "model": settings["default_model"],
+        "reply": reply,
+        "elapsed_ms": round((time.monotonic() - started) * 1000),
+    }
+
+
 @router.put("/admin/settings")
 def update_openclaw_admin_settings(
     payload: schemas.OpenClawAdminSettingsRequest,
     admin: User = Depends(require_admin),
     db: Session = Depends(get_db),
 ) -> Dict[str, Any]:
+    api_key = _normalize_admin_api_key(payload.default_api_key.get_secret_value()) if payload.default_api_key else ""
+    if len(api_key) > 512 or any(ord(char) < 33 or ord(char) > 126 for char in api_key):
+        raise HTTPException(status_code=400, detail="API Key 长度或格式无效。")
     changes: List[str] = []
     if payload.image is not None:
-        _set_setting(db, _SETTING_KEYS["image"], payload.image.strip() or config.OPENCLAW_IMAGE)
+        set_setting(db, _SETTING_KEYS["image"], payload.image.strip() or config.OPENCLAW_IMAGE)
         changes.append("镜像")
     if payload.memory_limit_mb is not None:
-        _set_setting(db, _SETTING_KEYS["memory_limit_mb"], str(payload.memory_limit_mb))
+        set_setting(db, _SETTING_KEYS["memory_limit_mb"], str(payload.memory_limit_mb))
         db.query(OpenClawInstance).update({OpenClawInstance.memory_limit_mb: int(payload.memory_limit_mb)})
         changes.append("内存上限")
     if payload.default_provider is not None:
-        _set_setting(db, _SETTING_KEYS["default_provider"], payload.default_provider.strip() or "openai")
+        set_setting(db, _SETTING_KEYS["default_provider"], payload.default_provider.strip() or "openai")
         changes.append("模型供应商")
     if payload.default_base_url is not None:
-        _set_setting(db, _SETTING_KEYS["default_base_url"], payload.default_base_url.strip())
+        set_setting(db, _SETTING_KEYS["default_base_url"], payload.default_base_url.strip())
         changes.append("接口地址")
     if payload.default_model is not None:
-        _set_setting(db, _SETTING_KEYS["default_model"], payload.default_model.strip())
+        set_setting(db, _SETTING_KEYS["default_model"], payload.default_model.strip())
         changes.append("默认模型")
-    if payload.default_api_key is not None and payload.default_api_key.strip() != "":
-        _set_setting(db, _SETTING_KEYS["default_api_key"], payload.default_api_key.strip())
+    if api_key:
+        set_setting(db, _SETTING_KEYS["default_api_key"], api_key)
         changes.append("API Key")
     db.commit()
     if changes:

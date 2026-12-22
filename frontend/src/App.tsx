@@ -260,7 +260,7 @@ export default function App() {
         onLogout={logout}
       />
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="flex h-14 shrink-0 items-center justify-between gap-3 border-b border-line bg-panel px-4 sm:px-6">
+        <header className="flex h-14 shrink-0 items-center justify-between gap-3 border-b border-line bg-panel px-4 shadow-sm sm:px-6">
           <div className="flex min-w-0 items-center gap-3">
             <button
               type="button"
@@ -274,7 +274,7 @@ export default function App() {
             >
               <Menu aria-hidden="true" size={17} />
             </button>
-            <span className="truncate text-sm font-medium text-muted">{pageTitle}</span>
+            <span className="truncate text-sm font-semibold text-fg">{pageTitle}</span>
           </div>
           <div className="flex shrink-0 items-center gap-1.5 sm:gap-2.5">
             {alerts.length > 0 && (

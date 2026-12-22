@@ -1,9 +1,9 @@
 import { useEffect, useState, type ReactNode } from 'react'
-import { AlertTriangle, ArrowRight, ChevronDown, Monitor, Terminal } from 'lucide-react'
+import { Activity, AlertTriangle, ArrowRight, ChevronDown, Cpu, Layers3, Monitor, Terminal, type LucideIcon } from 'lucide-react'
 import type { Gpu, GpuHistorySample, GpuResponse, Instance, SystemAlert, User, VgpuProfile } from '../types'
 import { api } from '../api'
 import { NvidiaLogo } from '../components/NvidiaLogo'
-import { PageHeader, UserAvatar } from '../components/ui'
+import { PageHeader, SegmentedControl, UserAvatar } from '../components/ui'
 
 const GIB = 1024 ** 3
 const formatGiB = (bytes: number) => (bytes / GIB).toFixed(1)
@@ -29,12 +29,17 @@ function formatCountdown(seconds?: number | null): string {
   return `剩余 ${Math.max(1, mins)} 分钟`
 }
 
-function Stat({ label, value, sub }: { label: string; value: string; sub?: string }) {
+function Stat({ label, value, sub, icon: Icon }: { label: string; value: string; sub?: string; icon: LucideIcon }) {
   return (
-    <div className="min-w-0 bg-panel px-3 py-4 sm:p-5">
-      <dt className="text-xs font-medium text-muted sm:text-sm">{label}</dt>
-      <dd className="mono mt-2 text-base font-semibold leading-tight text-fg sm:text-2xl">{value}</dd>
-      {sub && <dd className="mt-1.5 text-xs leading-relaxed text-muted">{sub}</dd>}
+    <div className="card-surface min-w-0 rounded-xl p-3 sm:rounded-2xl sm:p-5">
+      <dt className="flex flex-wrap items-center gap-2 text-xs font-medium text-muted sm:text-sm">
+        <span className="grid h-7 w-7 shrink-0 place-items-center rounded-lg bg-accent-soft text-accent sm:h-8 sm:w-8">
+          <Icon aria-hidden="true" size={15} />
+        </span>
+        {label}
+      </dt>
+      <dd className="mono mt-3 text-xl font-semibold leading-tight tracking-tight text-fg sm:text-[28px]">{value}</dd>
+      {sub && <dd className="mt-1.5 text-[11px] leading-relaxed text-muted sm:text-xs">{sub}</dd>}
     </div>
   )
 }
@@ -44,7 +49,7 @@ function MetricBar({ percent, level = '' }: { percent: number; level?: SystemAle
   const color = level === 'critical' ? 'bg-danger' : level === 'warning' ? 'bg-warn' : 'bg-accent'
   return (
     <div aria-hidden="true" className="h-1.5 overflow-hidden rounded-full bg-raised">
-      <div className={`h-full rounded-full transition-[width] duration-300 ${color}`} style={{ width: `${width}%` }} />
+      <div className={`h-full w-full origin-left rounded-full motion-safe:transition-transform ${color}`} style={{ transform: `scaleX(${width / 100})` }} />
     </div>
   )
 }
@@ -63,7 +68,7 @@ function HostMetric({
   level?: SystemAlert['level'] | ''
 }) {
   return (
-    <div className="min-w-0 bg-panel p-4 sm:p-5">
+    <div className="card-surface min-w-0 rounded-2xl p-4 sm:p-5">
       <dt className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-sm font-medium text-muted">
         {label}
         {level && (
@@ -392,10 +397,10 @@ function PersonalOverview({
   return (
     <div className="space-y-7 sm:space-y-8">
       <div className="space-y-3">
-        <dl aria-label="实例与配额" className="grid grid-cols-3 gap-px overflow-hidden rounded-xl border border-line bg-line shadow-card">
-          <Stat label="运行中" value={loaded ? `${runningCount} 个` : '—'} sub={loaded ? `共 ${myInstances.length} 个，含共创` : undefined} />
-          <Stat label="实例配额" value={loaded ? instQuotaValue : '—'} sub={user.max_instances > 0 ? '名下实例' : '配额不限'} />
-          <Stat label="已用 GPU" value={loaded ? `${usedGpus} 张` : '—'} sub="名下运行与初始化" />
+        <dl aria-label="实例与配额" className="grid grid-cols-3 gap-2 sm:gap-4">
+          <Stat icon={Activity} label="运行中" value={loaded ? `${runningCount} 个` : '—'} sub={loaded ? `共 ${myInstances.length} 个，含共创` : undefined} />
+          <Stat icon={Layers3} label="实例配额" value={loaded ? instQuotaValue : '—'} sub={user.max_instances > 0 ? '名下实例' : '配额不限'} />
+          <Stat icon={Cpu} label="已用 GPU" value={loaded ? `${usedGpus} 张` : '—'} sub="名下运行与初始化" />
         </dl>
 
         {expiringCount > 0 && (
@@ -557,28 +562,12 @@ export function DashboardPage({
       <PageHeader
         title={admin ? '系统概览' : '我的概览'}
         action={admin && (
-          <div role="group" aria-label="概览视图" className="inline-flex rounded-lg border border-line bg-panel p-1 text-sm">
-            <button
-              type="button"
-              aria-pressed={view === 'host'}
-              onClick={() => setView('host')}
-              className={`rounded-md px-3 py-1.5 font-medium transition ${
-                view === 'host' ? 'bg-accent text-accent-ink' : 'text-muted hover:text-fg'
-              }`}
-            >
-              主机监控
-            </button>
-            <button
-              type="button"
-              aria-pressed={view === 'mine'}
-              onClick={() => setView('mine')}
-              className={`rounded-md px-3 py-1.5 font-medium transition ${
-                view === 'mine' ? 'bg-accent text-accent-ink' : 'text-muted hover:text-fg'
-              }`}
-            >
-              我的实例
-            </button>
-          </div>
+          <SegmentedControl
+            label="概览视图"
+            value={view}
+            onChange={setView}
+            options={[{ id: 'host', label: '主机监控' }, { id: 'mine', label: '我的实例' }]}
+          />
         )}
       />
 
@@ -626,7 +615,7 @@ export function DashboardPage({
           <section aria-labelledby="host-metrics-title">
             <h2 id="host-metrics-title" className="mb-4 text-base font-semibold text-fg">主机资源</h2>
             {system ? (
-              <dl className="grid grid-cols-2 gap-px overflow-hidden rounded-xl border border-line bg-line shadow-card xl:grid-cols-4">
+              <dl className="grid grid-cols-2 gap-3 sm:gap-4 xl:grid-cols-4">
                 <HostMetric
                   label="CPU"
                   value={`${system.cpu.percent.toFixed(1)}%`}

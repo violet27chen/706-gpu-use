@@ -11,6 +11,7 @@ import type {
   OpenClawAdminSettings,
   OpenClawDefaults,
   OpenClawInstance,
+  OpenClawTestMessage,
   OpenClawWechatStatus,
   OperationLog,
   SystemAlert,
@@ -470,6 +471,10 @@ export const api = {
   openclawRelease: () => request<{ ok: boolean }>('/api/openclaw', { method: 'DELETE' }, { silent: true }),
   openclawAdminSettings: () =>
     request<OpenClawAdminSettings>('/api/openclaw/admin/settings', undefined, { silent: true }),
+  openclawTestModel: (messages: OpenClawTestMessage[]) =>
+    request<{ model: string; reply: string; elapsed_ms: number }>(
+      '/api/openclaw/admin/model-test', json('POST', { messages }), { silent: true },
+    ),
   openclawPrepull: () =>
     request<{ ok: boolean; cached: boolean; already_cached: boolean; image: string }>(
       '/api/openclaw/admin/prepull',

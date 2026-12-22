@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Annotated, List, Literal, Optional
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, SecretStr, model_validator
 
 
 class LoginRequest(BaseModel):
@@ -238,7 +238,25 @@ class OpenClawAdminSettingsRequest(BaseModel):
     default_provider: Optional[str] = Field(default=None, max_length=64)
     default_base_url: Optional[str] = Field(default=None, max_length=255)
     default_model: Optional[str] = Field(default=None, max_length=128)
-    default_api_key: Optional[str] = Field(default=None, max_length=512)
+    default_api_key: Optional[SecretStr] = None
+
+
+class OpenClawTestMessage(BaseModel):
+    role: Literal["user", "assistant"]
+    content: str = Field(min_length=1, max_length=4096)
+
+
+class OpenClawModelTestRequest(BaseModel):
+    messages: List[OpenClawTestMessage] = Field(min_length=1, max_length=19)
+
+    @model_validator(mode="after")
+    def validate_dialogue(self) -> OpenClawModelTestRequest:
+        if len(self.messages) % 2 == 0 or any(
+            message.role != ("assistant" if index % 2 else "user") or not message.content.strip()
+            for index, message in enumerate(self.messages)
+        ):
+            raise ValueError("对话必须从用户消息开始并以用户消息结束")
+        return self
 
 
 class ExternalAssistantTokenRequest(BaseModel):

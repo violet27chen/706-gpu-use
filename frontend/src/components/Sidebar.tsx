@@ -1,7 +1,12 @@
+'use client'
+
 import { useEffect, useRef } from 'react'
+import { LayoutGroup } from 'motion/react'
+import * as m from 'motion/react-m'
 import { BookOpen, Bot, Box, Cpu, FolderOpen, KeyRound, Layers3, LogOut, ScrollText, Users, X } from 'lucide-react'
 import type { User } from '../types'
 import { Brand } from './Brand'
+import { SelectionHighlight } from './motion'
 import { UserAvatar } from './ui'
 
 export type PageId = 'dashboard' | 'instances' | 'openclaw' | 'storage' | 'images' | 'users' | 'logs' | 'settings' | 'guide'
@@ -120,7 +125,7 @@ export function Sidebar({ user, page, open, onClose, onPage, onLogout }: Sidebar
             onClose()
           }
         }}
-        className={`fixed inset-y-0 left-0 z-50 flex h-full w-[min(18rem,calc(100%-2rem))] shrink-0 flex-col overflow-hidden border-r border-line bg-panel transition-transform duration-200 motion-reduce:transition-none lg:visible lg:static lg:z-auto lg:w-[224px] lg:translate-x-0 ${
+        className={`platform-sidebar fixed inset-y-0 left-0 z-50 flex h-full w-[min(18rem,calc(100%-2rem))] shrink-0 flex-col overflow-hidden border-r border-line bg-panel transition-transform duration-200 motion-reduce:transition-none lg:visible lg:static lg:z-auto lg:w-[224px] lg:translate-x-0 ${
           open ? 'visible translate-x-0' : 'invisible -translate-x-full'
         }`}
       >
@@ -140,7 +145,8 @@ export function Sidebar({ user, page, open, onClose, onPage, onLogout }: Sidebar
           </button>
         </div>
 
-        <nav aria-label="主导航" className="min-h-0 flex-1 space-y-5 overflow-y-auto overscroll-contain px-3 py-4">
+        <m.nav layoutScroll aria-label="主导航" className="min-h-0 flex-1 space-y-5 overflow-y-auto overscroll-contain px-3 py-5">
+          <LayoutGroup id="workspace-navigation">
           {groups.map((group) => (
             <div key={group.title}>
               <div className="mb-1.5 px-2.5 text-[11px] font-medium text-faint">{group.title}</div>
@@ -161,24 +167,26 @@ export function Sidebar({ user, page, open, onClose, onPage, onLogout }: Sidebar
                         event.preventDefault()
                         onPage(item.id)
                       }}
-                      className={`flex min-h-10 w-full items-center gap-2.5 rounded-lg px-2.5 text-left text-sm ${
+                      className={`relative isolate flex min-h-10 w-full items-center gap-2.5 rounded-lg px-2.5 text-left text-sm transition-colors ${
                         active
-                          ? 'bg-accent-soft font-medium text-accent'
+                          ? 'font-semibold text-accent'
                           : 'text-muted hover:bg-raised hover:text-fg'
                       }`}
                     >
-                      <Icon aria-hidden="true" size={17} strokeWidth={active ? 2 : 1.75} />
-                      <span>{item.label}</span>
+                      {active && <SelectionHighlight id="current-page" className="sidebar-selection rounded-lg" />}
+                      <Icon aria-hidden="true" className="relative z-10" size={17} strokeWidth={active ? 2 : 1.75} />
+                      <span className="relative z-10">{item.label}</span>
                     </a>
                   )
                 })}
               </div>
             </div>
           ))}
-        </nav>
+          </LayoutGroup>
+        </m.nav>
 
         <div className="border-t border-line p-3">
-          <div className="flex items-center justify-between gap-2 rounded-lg bg-raised px-2.5 py-2">
+          <div className="flex items-center justify-between gap-2 rounded-xl border border-line bg-panel px-2.5 py-2">
             <div className="flex min-w-0 items-center gap-2.5">
               <UserAvatar src={user.avatar} name={user.display_name || user.username} size={28} />
               <div className="min-w-0">

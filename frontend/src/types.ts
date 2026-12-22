@@ -401,3 +401,8 @@ export interface OpenClawAdminSettings {
   default_model: string
   has_default_api_key: boolean
 }
+
+export interface OpenClawTestMessage {
+  role: 'user' | 'assistant'
+  content: string
+}

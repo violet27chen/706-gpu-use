@@ -1,5 +1,10 @@
+'use client'
+
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import { Check, Copy, X } from 'lucide-react'
+import { LayoutGroup, useReducedMotion } from 'motion/react'
+import * as m from 'motion/react-m'
+import { pressScale, pressSpring, SelectionHighlight } from './motion'
 
 export async function copyText(text: string): Promise<boolean> {
   try {
@@ -63,6 +68,7 @@ export function Button({
   className?: string
   title?: string
 }) {
+  const reduced = useReducedMotion()
   const style =
     variant === 'primary'
       ? 'border-transparent bg-accent text-accent-ink shadow-sm hover:bg-accent-hover'
@@ -70,15 +76,18 @@ export function Button({
         ? 'border-danger/40 bg-panel text-danger hover:border-danger hover:bg-danger hover:text-danger-ink'
         : 'border-line bg-panel text-fg shadow-[0_1px_1px_rgba(15,23,42,0.03)] hover:border-strong hover:bg-raised'
   return (
-    <button
+    <m.button
       type={type}
       title={title}
       disabled={disabled}
       onClick={onClick}
+      initial={{ transform: 'scale(1)' }}
+      whileTap={reduced || disabled ? undefined : { transform: `scale(${pressScale})` }}
+      transition={pressSpring}
       className={`inline-flex min-h-9 shrink-0 items-center justify-center gap-1.5 rounded-lg border px-3.5 py-1.5 text-sm font-medium disabled:cursor-not-allowed disabled:opacity-50 ${style} ${className}`}
     >
       {children}
-    </button>
+    </m.button>
   )
 }
 
@@ -88,6 +97,49 @@ export function Field({ label, children }: { label: string; children: ReactNode 
       <span className="mb-1.5 block text-sm font-medium text-fg">{label}</span>
       {children}
     </label>
+  )
+}
+
+export function SegmentedControl<Value extends string>({ label, value, options, onChange }: {
+  label: string
+  value: Value
+  options: { id: Value; label: string; count?: number }[]
+  onChange: (value: Value) => void
+}) {
+  const group = useId()
+  return (
+    <div
+      role="group"
+      aria-label={label}
+      className="inline-grid grid-flow-col auto-cols-fr rounded-xl border border-line bg-raised/70 p-1"
+      onKeyDown={(event) => {
+        if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
+        const buttons = Array.from(event.currentTarget.querySelectorAll('button'))
+        const current = buttons.indexOf(event.target as HTMLButtonElement)
+        if (current < 0) return
+        event.preventDefault()
+        const delta = event.key === 'ArrowRight' ? 1 : buttons.length - 1
+        const index = (current + delta) % buttons.length
+        buttons[index].focus()
+        onChange(options[index].id)
+      }}
+    >
+      <LayoutGroup id={group}>
+        {options.map((option) => (
+          <button
+            key={option.id}
+            type="button"
+            aria-pressed={value === option.id}
+            onClick={() => onChange(option.id)}
+            className={`relative isolate inline-flex min-h-8 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg px-2.5 text-xs font-medium transition-colors sm:px-3 ${value === option.id ? 'text-accent' : 'text-muted hover:text-fg'}`}
+          >
+            {value === option.id && <SelectionHighlight id="selection" className="rounded-lg border border-line bg-panel shadow-card" />}
+            <span className="relative z-10">{option.label}</span>
+            {option.count != null && <span className="mono relative z-10 text-[10px] opacity-80">{option.count}</span>}
+          </button>
+        ))}
+      </LayoutGroup>
+    </div>
   )
 }
 
@@ -115,7 +167,7 @@ export function ProgressBar({
         </div>
       )}
       <div className="h-1.5 w-full overflow-hidden rounded-full bg-raised">
-        <div className="h-full rounded-full bg-accent transition-[width] duration-200" style={{ width: `${clamped}%` }} />
+        <div className="h-full w-full origin-left rounded-full bg-accent motion-safe:transition-transform" style={{ transform: `scaleX(${clamped / 100})` }} />
       </div>
     </div>
   )
@@ -230,7 +282,7 @@ export function EmptyState({ children }: { children: ReactNode }) {
 export function PageHeader({ title, action }: { title: string; action?: ReactNode }) {
   return (
     <div className="mb-5 flex flex-wrap items-center justify-between gap-x-4 gap-y-3 sm:mb-6">
-      <h1 className="min-w-0 break-words text-xl font-semibold leading-tight tracking-tight text-fg sm:text-2xl">{title}</h1>
+      <h1 className="min-w-0 break-words text-2xl font-semibold leading-tight tracking-[-0.035em] text-fg sm:text-[28px]">{title}</h1>
       {action}
     </div>
   )
