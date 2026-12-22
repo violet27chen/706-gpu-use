@@ -7,6 +7,8 @@ import os
 import re
 import threading
 import time
+from collections.abc import Iterator
+from contextlib import closing
 from datetime import datetime, timezone
 from pathlib import Path
 from tempfile import NamedTemporaryFile
@@ -14,13 +16,15 @@ from typing import Any, Dict, List, Optional
 
 from docker.errors import APIError, DockerException, NotFound
 from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session
 
 from .. import config, docker_client, schemas
 from ..assistant import PLATFORM_ADMIN_API_GUIDE, PLATFORM_API_GUIDE, platform_instructions
 from ..auth import create_access_token, get_current_user, require_admin
 from ..database import SessionLocal, get_db, get_setting, set_setting
-from ..model_chat import ModelChatError, chat_with_model, uses_anthropic_messages
+from ..model_chat import ModelChatError, stream_model, uses_anthropic_messages
+from ..model_pool import ModelRotation, PoolModel, normalize_model_key, pool_models, update_pool_models, validate_model_key
 from ..models import OpenClawInstance, User
 from ..utils import log_action
 from .mcp import MCP_SERVER_VERSION, available_tools
@@ -49,15 +53,14 @@ _SETTING_KEYS = {
     "default_base_url": "openclaw_default_base_url",
     "default_model": "openclaw_default_model",
     "default_api_key": "openclaw_default_api_key",
+    "pool_models": "openclaw_model_pool",
 }
 
 _login_lock = threading.Lock()
 _login_states: Dict[int, Dict[str, Any]] = {}
 
 
-def _normalize_admin_api_key(value: str) -> str:
-    key = value.strip()
-    return key if key.strip("*•") else ""
+_model_rotation = ModelRotation()
 
 
 def _get_admin_settings(db: Session) -> Dict[str, Any]:
@@ -72,7 +75,8 @@ def _get_admin_settings(db: Session) -> Dict[str, Any]:
         "default_provider": get_setting(db, _SETTING_KEYS["default_provider"], "openai") or "openai",
         "default_base_url": get_setting(db, _SETTING_KEYS["default_base_url"]),
         "default_model": get_setting(db, _SETTING_KEYS["default_model"]),
-        "default_api_key": _normalize_admin_api_key(get_setting(db, _SETTING_KEYS["default_api_key"])),
+        "default_api_key": normalize_model_key(get_setting(db, _SETTING_KEYS["default_api_key"])),
+        "pool_models": json.loads(get_setting(db, _SETTING_KEYS["pool_models"], "[]")),
     }
 
 
@@ -85,6 +89,7 @@ def _public_defaults(db: Session) -> Dict[str, Any]:
         "default_base_url": s["default_base_url"],
         "default_model": s["default_model"],
         "has_admin_key": bool(s["default_api_key"]),
+        "model_pool_size": len(pool_models(s)),
     }
 
 
@@ -383,36 +388,62 @@ def _write_state_config(
     model_raw = ((defaults["default_model"] if use_admin else inst.llm_model) or "").strip()
     api_key = ((defaults["default_api_key"] if use_admin else inst.llm_api_key) or "").strip()
 
-    # 按 OpenClaw 官方 schema 写入 models.providers 和 agents.defaults.model.primary
-    if base_url and model_raw:
-        provider_key = re.sub(r"[^a-z0-9_-]+", "-", provider_raw.lower()).strip("-") or "custom"
-        if provider_key in ("openai", "anthropic", "google", "gemini"):
-            provider_key = f"custom-{provider_key}"
-        api_type = "anthropic-messages" if uses_anthropic_messages(provider_raw) else "openai-completions"
+    agents_defaults = existing["agents"]["defaults"]
+    configured_models = agents_defaults.setdefault("models", {})
+    pool_prefix = "workshop706-pool-"
+    providers_section = existing.get("models", {}).get("providers", {})
+    managed_pool_refs = set()
+    for provider in list(providers_section):
+        if provider.startswith(pool_prefix) and re.fullmatch(r"[0-9a-f]{16}", provider[len(pool_prefix):]):
+            del providers_section[provider]
+            for ref in list(configured_models):
+                if ref.startswith(f"{provider}/"):
+                    managed_pool_refs.add(ref)
+                    del configured_models[ref]
+
+    candidates = pool_models(defaults) if use_admin else []
+    if not candidates and base_url and model_raw:
+        candidates = [PoolModel("default", model_raw, provider_raw, base_url, api_key)]
+    if candidates:
         models_section = existing.setdefault("models", {})
         models_section["mode"] = "merge"
         providers_section = models_section.setdefault("providers", {})
-        provider_cfg: Dict[str, Any] = {
-            "baseUrl": base_url,
-            "api": api_type,
-            "models": [{"id": model_raw, "name": model_raw}],
-        }
-        if api_key:
-            provider_cfg["apiKey"] = api_key
-        providers_section[provider_key] = provider_cfg
-
-        primary_ref = f"{provider_key}/{model_raw}"
-        agents_defaults = existing.setdefault("agents", {}).setdefault("defaults", {})
-        agents_defaults["model"] = {"primary": primary_ref}
-        agents_defaults.setdefault("models", {})[primary_ref] = {}
+        refs = []
+        for entry in candidates:
+            if entry.id == "default":
+                provider_key = re.sub(r"[^a-z0-9_-]+", "-", entry.provider.lower()).strip("-") or "custom"
+                if provider_key in ("openai", "anthropic", "google", "gemini") or provider_key.startswith(pool_prefix):
+                    provider_key = f"custom-{provider_key}"
+            else:
+                provider_key = f"{pool_prefix}{entry.id}"
+            provider_cfg: Dict[str, Any] = {
+                "baseUrl": entry.base_url,
+                "api": "anthropic-messages" if uses_anthropic_messages(entry.provider) else "openai-completions",
+                "models": [{"id": entry.model, "name": entry.model}],
+            }
+            if entry.api_key:
+                provider_cfg["apiKey"] = entry.api_key
+            providers_section[provider_key] = provider_cfg
+            ref = f"{provider_key}/{entry.model}"
+            configured_models.setdefault(ref, {})
+            refs.append(ref)
+        # Keep the primary stable for each assistant while distributing primaries across assistants.
+        offset = (inst.owner_id - 1) % len(refs)
+        refs = refs[offset:] + refs[:offset]
+        agents_defaults["model"] = {"primary": refs[0], "fallbacks": refs[1:]}
     elif model_raw:
         primary_ref = model_raw if "/" in model_raw else f"{provider_raw}/{model_raw}"
-        agents_defaults = existing.setdefault("agents", {}).setdefault("defaults", {})
         agents_defaults["model"] = {"primary": primary_ref}
-        agents_defaults.setdefault("models", {})[primary_ref] = {}
+        configured_models.setdefault(primary_ref, {})
+    elif managed_pool_refs:
+        previous_model = agents_defaults.get("model")
+        if isinstance(previous_model, dict):
+            if previous_model.get("primary") in managed_pool_refs:
+                agents_defaults.pop("model", None)
+            elif "fallbacks" in previous_model:
+                previous_model["fallbacks"] = [ref for ref in previous_model["fallbacks"] if ref not in managed_pool_refs]
 
-    cfg_path.write_text(json.dumps(existing, ensure_ascii=False, indent=2), encoding="utf-8")
-    _chown_safe(cfg_path)
+    _write_assistant_file(cfg_path, json.dumps(existing, ensure_ascii=False, indent=2), mode=0o600)
 
 
 def _is_image_cached(client: Any, image: str) -> bool:
@@ -980,6 +1011,10 @@ def get_openclaw_admin_settings(
         "default_base_url": s["default_base_url"],
         "default_model": s["default_model"],
         "has_default_api_key": bool(s["default_api_key"]),
+        "pool_models": [
+            {**{key: value for key, value in entry.items() if key != "api_key"}, "has_api_key": bool(entry["api_key"])}
+            for entry in s["pool_models"]
+        ],
     }
 
 
@@ -1002,38 +1037,72 @@ def prepull_openclaw_image(
         raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=f"拉取缓存失败：{exc}")
 
 
+def _model_test_events(models: list[PoolModel], messages: list[dict[str, str]]) -> Iterator[Dict[str, Any]]:
+    started = time.monotonic()
+    last_error = ModelChatError("请先保存模型接口地址和模型 ID。")
+    model = ""
+    attempt = 0
+    for attempt, entry in enumerate(_model_rotation.order(models), start=1):
+        model = entry.model
+        yield {"type": "model", "model": model, "attempt": attempt}
+        emitted = False
+        try:
+            chunks = stream_model(entry.provider, entry.base_url, model, entry.api_key, messages)
+            with closing(chunks):
+                for channel, text in chunks:
+                    emitted = True
+                    yield {"type": channel, "delta": text}
+        except ModelChatError as exc:
+            last_error = exc
+            _model_rotation.failed(entry, exc)
+            if emitted:
+                break
+        else:
+            yield {"type": "done", "model": model, "elapsed_ms": round((time.monotonic() - started) * 1000)}
+            return
+    yield {
+        "type": "error", "model": model, "attempt": attempt,
+        "elapsed_ms": round((time.monotonic() - started) * 1000),
+        "message": str(last_error), "upstream_status": last_error.upstream_status,
+    }
+
+
+@router.post("/admin/model-test/stream")
+def stream_openclaw_admin_model(
+    payload: schemas.OpenClawModelTestRequest,
+    _admin: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+) -> StreamingResponse:
+    models = pool_models(_get_admin_settings(db))
+    messages = [message.model_dump() for message in payload.messages]
+
+    def sse() -> Iterator[str]:
+        with closing(_model_test_events(models, messages)) as events:
+            for event in events:
+                yield f"data: {json.dumps(event, ensure_ascii=False)}\n\n"
+
+    return StreamingResponse(sse(), media_type="text/event-stream", headers={
+        "Cache-Control": "no-cache, no-transform", "X-Accel-Buffering": "no",
+    })
+
+
 @router.post("/admin/model-test")
 def test_openclaw_admin_model(
     payload: schemas.OpenClawModelTestRequest,
     _admin: User = Depends(require_admin),
     db: Session = Depends(get_db),
 ) -> Dict[str, Any]:
-    settings = _get_admin_settings(db)
-    started = time.monotonic()
-    try:
-        if not settings["default_base_url"] or not settings["default_model"]:
-            raise ModelChatError("请先保存默认接口地址和模型 ID。")
-        reply = chat_with_model(
-            settings["default_provider"],
-            settings["default_base_url"],
-            settings["default_model"],
-            settings["default_api_key"],
-            [message.model_dump() for message in payload.messages],
-        )
-    except ModelChatError as exc:
-        return {
-            "ok": False,
-            "model": settings["default_model"],
-            "elapsed_ms": round((time.monotonic() - started) * 1000),
-            "message": str(exc),
-            "upstream_status": exc.upstream_status,
-        }
-    return {
-        "ok": True,
-        "model": settings["default_model"],
-        "reply": reply,
-        "elapsed_ms": round((time.monotonic() - started) * 1000),
-    }
+    events = _model_test_events(pool_models(_get_admin_settings(db)), [message.model_dump() for message in payload.messages])
+    reply: list[str] = []
+    for event in events:
+        kind = event.pop("type")
+        if kind == "answer":
+            reply.append(event["delta"])
+        elif kind == "done":
+            return {**event, "ok": True, "reply": "".join(reply)}
+        elif kind == "error":
+            return {**event, "ok": False}
+    raise RuntimeError("Model test ended without a result")
 
 
 @router.put("/admin/settings")
@@ -1042,9 +1111,15 @@ def update_openclaw_admin_settings(
     admin: User = Depends(require_admin),
     db: Session = Depends(get_db),
 ) -> Dict[str, Any]:
-    api_key = _normalize_admin_api_key(payload.default_api_key.get_secret_value()) if payload.default_api_key else ""
-    if len(api_key) > 512 or any(ord(char) < 33 or ord(char) > 126 for char in api_key):
-        raise HTTPException(status_code=400, detail="API Key 长度或格式无效。")
+    updated_pool = None
+    try:
+        api_key = validate_model_key(payload.default_api_key.get_secret_value()) if payload.default_api_key else ""
+        if payload.pool_models is not None:
+            saved = _get_admin_settings(db)
+            default_base = saved["default_base_url"] if payload.default_base_url is None else payload.default_base_url.strip()
+            updated_pool = update_pool_models(payload.pool_models, saved["pool_models"], default_base)
+    except (ValueError, ModelChatError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from None
     changes: List[str] = []
     if payload.image is not None:
         set_setting(db, _SETTING_KEYS["image"], payload.image.strip() or config.OPENCLAW_IMAGE)
@@ -1065,6 +1140,9 @@ def update_openclaw_admin_settings(
     if api_key:
         set_setting(db, _SETTING_KEYS["default_api_key"], api_key)
         changes.append("API Key")
+    if updated_pool is not None:
+        set_setting(db, _SETTING_KEYS["pool_models"], json.dumps(updated_pool, ensure_ascii=False))
+        changes.append("模型池")
     db.commit()
     if changes:
         log_action(db, admin, "更新助手全局配置", "assistant", "、".join(changes))

@@ -159,6 +159,10 @@ body,
   text-decoration: underline;
 }
 
+.model-test-composer textarea:focus {
+  box-shadow: none;
+}
+
 body {
   margin: 0;
   background: var(--bg);

@@ -232,6 +232,15 @@ class OpenClawConfigRequest(BaseModel):
     avatar: Optional[str] = Field(default=None, max_length=260000)
 
 
+class OpenClawPoolModelRequest(BaseModel):
+    id: Optional[str] = Field(default=None, pattern=r"^[0-9a-f]{16}$")
+    model: str = Field(min_length=1, max_length=128)
+    use_default_connection: bool = True
+    provider: str = Field(default="openai", max_length=64)
+    base_url: str = Field(default="", max_length=255)
+    api_key: Optional[SecretStr] = None
+
+
 class OpenClawAdminSettingsRequest(BaseModel):
     image: Optional[str] = Field(default=None, max_length=255)
     memory_limit_mb: Optional[int] = Field(default=None, ge=256, le=16384)
@@ -239,6 +248,7 @@ class OpenClawAdminSettingsRequest(BaseModel):
     default_base_url: Optional[str] = Field(default=None, max_length=255)
     default_model: Optional[str] = Field(default=None, max_length=128)
     default_api_key: Optional[SecretStr] = None
+    pool_models: Optional[List[OpenClawPoolModelRequest]] = Field(default=None, max_length=7)
 
 
 class OpenClawTestMessage(BaseModel):

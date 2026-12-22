@@ -33,6 +33,7 @@ import {
   monoInputClass,
 } from '../components/ui'
 import { ExternalAssistantPanel } from '../components/ExternalAssistantPanel'
+import { ModelPoolFields, poolModelDrafts, poolModelUpdates, type PoolModelDraft } from '../components/ModelPoolFields'
 import {
   LLM_PROVIDER_PRESETS,
   LlmProviderFields,
@@ -120,6 +121,7 @@ export function OpenClawPage({ user }: { user: User }) {
   }, [isAdmin])
   const [instance, setInstance] = useState<OpenClawInstance | null>(null)
   const [defaults, setDefaults] = useState<OpenClawDefaults | null>(null)
+  const modelPoolSize = defaults?.model_pool_size ?? 0
   const [loading, setLoading] = useState(true)
   const [busy, setBusy] = useState(false)
   const [savingAvatar, setSavingAvatar] = useState(false)
@@ -155,6 +157,8 @@ export function OpenClawPage({ user }: { user: User }) {
   const [adminCfg, setAdminCfg] = useState<OpenClawAdminSettings | null>(null)
   const [adminMemInput, setAdminMemInput] = useState('2048')
   const [adminApiKey, setAdminApiKey] = useState('')
+  const [adminPool, setAdminPool] = useState<PoolModelDraft[]>([])
+  const nextPoolDraft = useRef(0)
   const [adminList, setAdminList] = useState<OpenClawInstance[]>([])
   const [adminMsg, setAdminMsg] = useState('')
   const [adminError, setAdminError] = useState('')
@@ -212,6 +216,7 @@ export function OpenClawPage({ user }: { user: User }) {
     if (configResult.status === 'fulfilled') {
       const cfg = configResult.value
       setAdminCfg(cfg)
+      setAdminPool(poolModelDrafts(cfg.pool_models ?? []))
       setAdminMemInput(String(cfg.memory_limit_mb ?? 2048))
     } else {
       setAdminError('读取全局默认配置失败。')
@@ -500,8 +505,10 @@ export function OpenClawPage({ user }: { user: User }) {
         default_base_url: adminCfg.default_base_url.trim(),
         default_model: adminCfg.default_model.trim(),
         default_api_key: adminApiKey.trim() || undefined,
+        pool_models: poolModelUpdates(adminPool),
       })
       setAdminCfg(updated)
+      setAdminPool(poolModelDrafts(updated.pool_models ?? []))
       setAdminMemInput(String(updated.memory_limit_mb))
       setAdminApiKey('')
       setAdminMsg('全局默认配置已保存，已有实例重启后生效。')
@@ -621,7 +628,9 @@ export function OpenClawPage({ user }: { user: User }) {
                 />
                 <span>
                   使用管理员统一配置
-                  {defaults?.has_admin_key ? (
+                  {modelPoolSize > 1 ? (
+                    <span className="ml-1.5 text-[11px] text-ok">· {modelPoolSize} 个模型</span>
+                  ) : defaults?.has_admin_key ? (
                     <span className="ml-1.5 text-[11px] text-ok">
                       · {defaults.default_model || defaults.default_provider}
                     </span>
@@ -805,7 +814,9 @@ export function OpenClawPage({ user }: { user: User }) {
                   />
                   <span>
                     使用管理员统一配置
-                    {defaults?.has_admin_key && (
+                    {modelPoolSize > 1 ? (
+                      <span className="ml-1 text-[11px] text-ok">· {modelPoolSize} 个模型</span>
+                    ) : defaults?.has_admin_key && (
                       <span className="ml-1 text-[11px] text-ok">
                         · {defaults.default_model || defaults.default_provider}
                       </span>
@@ -977,6 +988,18 @@ export function OpenClawPage({ user }: { user: User }) {
                 }}
               />
             </fieldset>
+            <ModelPoolFields
+              models={adminPool}
+              onModelsChange={setAdminPool}
+              disabled={savingAdmin}
+              onAdd={() => {
+                const draftId = `draft-${++nextPoolDraft.current}`
+                setAdminPool((models) => [...models, {
+                  id: '', draftId, model: '', provider: adminCfg.default_provider, base_url: adminCfg.default_base_url,
+                  use_default_connection: Boolean(adminCfg.default_base_url), has_api_key: false, apiKey: '',
+                }])
+              }}
+            />
             <div className="mt-4 space-y-3">
               <ErrorLine message={adminError} />
               <div className="flex flex-wrap items-center gap-2">

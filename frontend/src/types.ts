@@ -357,6 +357,7 @@ export interface OpenClawDefaults {
   default_base_url: string
   default_model: string
   has_admin_key: boolean
+  model_pool_size: number
 }
 
 export interface OpenClawInstance {
@@ -400,6 +401,21 @@ export interface OpenClawAdminSettings {
   default_base_url: string
   default_model: string
   has_default_api_key: boolean
+  pool_models: OpenClawPoolModel[]
+}
+
+export interface OpenClawPoolModel {
+  id: string
+  model: string
+  provider: string
+  base_url: string
+  use_default_connection: boolean
+  has_api_key: boolean
+}
+
+export type OpenClawPoolModelUpdate = Omit<OpenClawPoolModel, 'id' | 'has_api_key'> & {
+  id?: string
+  api_key?: string
 }
 
 export interface OpenClawTestMessage {
@@ -407,10 +423,8 @@ export interface OpenClawTestMessage {
   content: string
 }
 
-export type OpenClawModelTestResult = {
-  model: string
-  elapsed_ms: number
-} & (
-  | { ok: true; reply: string }
-  | { ok: false; message: string; upstream_status: number | null }
-)
+export type OpenClawModelTestEvent =
+  | { type: 'model'; model: string; attempt: number }
+  | { type: 'reasoning' | 'answer'; delta: string }
+  | { type: 'done'; model: string; elapsed_ms: number }
+  | { type: 'error'; model: string; attempt: number; elapsed_ms: number; message: string; upstream_status: number | null }

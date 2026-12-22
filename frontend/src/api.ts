@@ -11,7 +11,8 @@ import type {
   OpenClawAdminSettings,
   OpenClawDefaults,
   OpenClawInstance,
-  OpenClawModelTestResult,
+  OpenClawModelTestEvent,
+  OpenClawPoolModelUpdate,
   OpenClawTestMessage,
   OpenClawWechatStatus,
   OperationLog,
@@ -105,6 +106,53 @@ const json = (method: string, body?: unknown): RequestInit => ({
   method,
   body: body === undefined ? undefined : JSON.stringify(body),
 })
+
+async function streamOpenClawTestModel(
+  messages: OpenClawTestMessage[],
+  onEvent: (event: OpenClawModelTestEvent) => void,
+  signal: AbortSignal,
+): Promise<void> {
+  const token = getToken()
+  const response = await fetch('/api/openclaw/admin/model-test/stream', {
+    ...json('POST', { messages }),
+    signal,
+    headers: {
+      'Content-Type': 'application/json',
+      Accept: 'text/event-stream',
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    },
+  })
+  if (response.status === 401) {
+    clearToken()
+    window.dispatchEvent(new Event('auth:expired'))
+  }
+  if (!response.ok || !response.body || !response.headers.get('content-type')?.startsWith('text/event-stream')) {
+    throw new Error('无法建立模型测试连接。')
+  }
+
+  const reader = response.body.getReader()
+  const decoder = new TextDecoder()
+  let pending = ''
+  try {
+    while (true) {
+      const chunk = await reader.read()
+      if (chunk.done) throw new Error('模型连接在回复完成前中断。')
+      pending += decoder.decode(chunk.value, { stream: true })
+      const frames = pending.split(/\r?\n\r?\n/)
+      pending = frames.pop() ?? ''
+      for (const frame of frames) {
+        const data = frame.split(/\r?\n/).filter((line) => line.startsWith('data:')).map((line) => line.slice(5).trimStart()).join('\n')
+        if (!data) continue
+        const event = JSON.parse(data) as OpenClawModelTestEvent
+        onEvent(event)
+        if (event.type === 'done' || event.type === 'error') return
+      }
+    }
+  } finally {
+    await reader.cancel().catch(() => {})
+    reader.releaseLock()
+  }
+}
 
 export interface UpdateInstancePayload {
   name?: string
@@ -472,10 +520,7 @@ export const api = {
   openclawRelease: () => request<{ ok: boolean }>('/api/openclaw', { method: 'DELETE' }, { silent: true }),
   openclawAdminSettings: () =>
     request<OpenClawAdminSettings>('/api/openclaw/admin/settings', undefined, { silent: true }),
-  openclawTestModel: (messages: OpenClawTestMessage[]) =>
-    request<OpenClawModelTestResult>(
-      '/api/openclaw/admin/model-test', json('POST', { messages }), { silent: true },
-    ),
+  openclawTestModel: streamOpenClawTestModel,
   openclawPrepull: () =>
     request<{ ok: boolean; cached: boolean; already_cached: boolean; image: string }>(
       '/api/openclaw/admin/prepull',
@@ -489,6 +534,7 @@ export const api = {
     default_base_url?: string
     default_model?: string
     default_api_key?: string
+    pool_models?: OpenClawPoolModelUpdate[]
   }) => request<OpenClawAdminSettings>('/api/openclaw/admin/settings', json('PUT', payload), { silent: true }),
   openclawAdminInstances: () =>
     request<OpenClawInstance[]>('/api/openclaw/admin/instances', undefined, { silent: true }),
